@@ -1,7 +1,7 @@
 ---
 name: perf-auto-test
-description: 对 Android APK 做性能测试、跑 CPU/内存监控、压测期间抓取性能数据时使用。给定包名，连接安卓设备/模拟器后自动采集 CPU 和内存指标，超阈值自动 dump 现场，测试结束后输出性能总结并弹出网页图表报告。
-when_to_use: 用户说"帮我跑性能测试"、"测一下这个 APK 的内存"、"监控 CPU 使用率"、"压测期间跑 perf"、"跑 perf-auto-test"时触发。
+description: 对 Android APK 做性能测试、跑 CPU/内存/存储 I/O 监控、压测期间抓取性能数据时使用。给定包名，连接安卓设备/模拟器后自动采集三类指标，超阈值自动抓取现场，测试结束后输出性能总结并弹出网页图表报告。
+when_to_use: 用户说"帮我跑性能测试"、"测一下这个 APK 的内存"、"监控 CPU 使用率"、"看存储 I/O"、"压测期间跑 perf"、"跑 perf-auto-test"时触发。
 argument-hint: <package> [duration] [--device serial] [--config path] [--output dir]
 ---
 
@@ -20,6 +20,7 @@ argument-hint: <package> [duration] [--device serial] [--config path] [--output 
 | `--config` | YAML 配置路径（覆盖阈值等）| — |
 | `--cpu-threshold-percent` | CPU% 报警阈值（单核归一化，4核全满=400%）| 80 |
 | `--mem-threshold-pss-mb` | 内存 PSS MB 报警阈值 | 500 |
+| `--io-threshold-mb-s` | 存储实际读+写吞吐报警阈值（MB/s） | 10 |
 
 > 采样间隔、cooldown、dump 上限、输出格式等进阶参数均在代码中有默认值，需要时可通过 `--config` YAML 覆盖，见 `${CLAUDE_SKILL_DIR}/scripts/config.example.yaml`。
 
@@ -78,7 +79,7 @@ open <output_dir>/report.html
 
 读取 `<output_dir>/report.json`，提取以下字段：
 - `run`：时长、退出原因、设备信息
-- `processes[*]`：`stats.cpu_pct`（mean/p95/max）、`stats.mem_pss_mb`（mean/max）、`alerts`、`restart_count`
+- `processes[*]`：CPU、内存、存储 I/O 的 mean/p95/max、`alerts`、`sample_failures`、`restart_count`
 - `incidents[]`：触发时间、进程名、类型、observed vs threshold
 - `lifecycle_events[]`：new / gone / restart 事件
 
@@ -94,8 +95,8 @@ open <output_dir>/report.html
 
 **进程概览**
 
-| 进程 | CPU均值 | CPU P95 | CPU峰值 | 内存均值 | 内存峰值 | 报警 | 重启 |
-|---|---|---|---|---|---|---|---|
+| 进程 | CPU均值/P95/峰值 | 内存均值/峰值 | I/O均值/P95/峰值 | 报警 | 重启 |
+|---|---|---|---|---|---|
 
 **报警 & 异常事件**（无则省略此节）
 - 逐条列出：时间 — 进程 — 类型 — 观测值 vs 阈值

@@ -12,6 +12,8 @@ import pytest
 from pat.storage import (
     CPU_COLUMNS,
     CPU_SCHEMA_TAG,
+    IO_COLUMNS,
+    IO_SCHEMA_TAG,
     LIFECYCLE_COLUMNS,
     LIFECYCLE_SCHEMA_TAG,
     MEM_COLUMNS,
@@ -159,6 +161,20 @@ class TestCsvStreamWriter:
         })
         w.close()
         assert (tmp_path / "lifecycle_2026-05-15_10.csv").exists()
+
+    def test_io_schema(self, tmp_path: Path):
+        clock, _ = _fake_clock(datetime(2026, 5, 15, 10, 0, 0, tzinfo=timezone.utc))
+        writer = CsvStreamWriter(tmp_path, "io", IO_COLUMNS, IO_SCHEMA_TAG, clock=clock)
+        writer.write_row({
+            "timestamp": "t1", "process_name": "p", "pid": 1,
+            "read_mb_s": 1.25, "write_mb_s": 2.5, "total_mb_s": 3.75,
+            "read_ops_s": 4.0, "write_ops_s": 8.0,
+        })
+        writer.close()
+        lines = (tmp_path / "io_2026-05-15_10.csv").read_text().splitlines()
+        assert lines[0] == f"# {IO_SCHEMA_TAG}"
+        assert lines[1] == ",".join(IO_COLUMNS)
+        assert lines[2] == "t1,p,1,1.25,2.5,3.75,4.0,8.0"
 
     def test_files_lists_all(self, tmp_path: Path):
         clock, advance = _fake_clock(datetime(2026, 5, 15, 10, 0, 0, tzinfo=timezone.utc))

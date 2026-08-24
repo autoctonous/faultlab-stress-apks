@@ -9,4 +9,8 @@ object NativeLib {
     external fun trigger(fault: String, faultId: String)
 
     external fun nativeHeapLeak(blocks: Int, blockBytes: Int)
+
+    external fun nativeHeapReset()
+
+    external fun dropFileCache(path: String): Boolean
 }

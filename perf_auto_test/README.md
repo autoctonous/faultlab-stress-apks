@@ -1,8 +1,8 @@
 # perf_auto_test
 
 通用 Android APK 性能自动化测试工具。给定包名，自动发现该包的全部进程（含多进程 App），
-并行采集 CPU / 内存，超阈值时自动抓取线程快照和内存 dump，测试结束后产出结构化报告与
-交互式图表。
+并行采集 CPU / 内存 / 存储 I/O，超阈值时自动抓取线程快照、内存 dump 和 I/O 现场，
+测试结束后产出结构化报告与交互式图表。
 
 **设计原则**
 
@@ -28,8 +28,8 @@ perf_auto_test/
     ├── pat/   核心包
     │   ├── api.py            PerfConfig / PerfTest（库 API）
     │   ├── cli.py            CLI 入口（薄壳）
-    │   ├── collectors/       CPU / 内存采集线程
-    │   ├── dumpers/          线程 CPU dump / heap dump
+    │   ├── collectors/       CPU / 内存 / 存储 I/O 采集线程
+    │   ├── dumpers/          线程 CPU / heap / I/O 现场
     │   ├── reporter/         report.json 构建 + HTML 渲染
     │   └── ...
     ├── schemas/
@@ -87,7 +87,7 @@ pip install -r scripts/requirements-dev.txt
 # 确认设备已连，App 已启动
 adb devices
 
-# 5 分钟采集，默认阈值（CPU 80%、内存 500 MB）
+# 5 分钟采集，默认阈值（CPU 80%、内存 500 MB、I/O 10 MB/s）
 python -m pat \
   --package com.example.app \
   --duration 5m \
@@ -113,11 +113,12 @@ python -m pat \
 ```
 reports/run-001/
 ├── report.json               ★ 权威结构化结果（AI 分析唯一数据源）
-├── report.html               ★ Plotly 交互式图（CPU / Mem / 生命周期）
+├── report.html               ★ Plotly 交互式图（CPU / 内存 / 存储 I/O）
 ├── status.json                 心跳：当前 pid 列表、dump 计数（每 10 s 刷新）
 ├── bookmarks.jsonl             时间轴打点（库 API 或外部进程追加）
 ├── cpu_2026-05-21_10.csv       时序原始，按小时滚动
 ├── mem_2026-05-21_10.csv
+├── io_2026-05-21_10.csv        实际存储读/写/总吞吐和读写操作速率
 ├── lifecycle_2026-05-21_10.csv
 └── incidents/
     ├── cpu_<ts>_<process>_pid<pid>.txt          top -H 原始输出（人看）
@@ -126,7 +127,9 @@ reports/run-001/
     ├── heap_<ts>_<process>_pid<pid>.meminfo.txt   dumpsys meminfo -d 原始
     ├── heap_<ts>_<process>_pid<pid>.meminfo.json  内存分类解析结果
     ├── heap_<ts>_<process>_pid<pid>.hprof         仅可 debug App 才有
-    └── heap_<ts>_<process>_pid<pid>.json        触发元数据 + 评估结果（机器看）
+    ├── heap_<ts>_<process>_pid<pid>.json        触发元数据 + 评估结果（机器看）
+    ├── io_<ts>_<process>_pid<pid>.txt           /proc I/O + 打开文件目标
+    └── io_<ts>_<process>_pid<pid>.json          I/O 触发元数据 + 累计计数
 ```
 
 ---
@@ -146,6 +149,10 @@ reports/run-001/
 | `--mem-threshold-pss-mb` | `500` | 内存 PSS MB 阈值 |
 | `--mem-sustain-sec` | `120` | 同上，内存维度 |
 | `--mem-cooldown-sec` | `600` | 同上，内存维度 |
+| `--io-interval` | `1` | 存储 I/O 采样间隔（秒） |
+| `--io-threshold-mb-s` | `10` | 实际存储读 + 写总吞吐阈值（MB/s） |
+| `--io-sustain-sec` | `30` | I/O 必须持续超过阈值的秒数 |
+| `--io-cooldown-sec` | `300` | I/O 触发后的冷却秒数 |
 | `--processes` | 全部 | 进程名过滤，逗号分隔（如 `:remote,:push`） |
 | `--no-heap-dumps` | — | 禁用 `am dumpheap`（仍保留 meminfo dump） |
 | `--no-html` | — | 跳过 report.html |
@@ -172,6 +179,9 @@ thresholds:
   mem:
     pss_mb: 207
     sustain_sec: 120
+  io:
+    total_mb_s: 10
+    sustain_sec: 30
 ```
 
 ### 完整配置（高级用法）
@@ -190,6 +200,7 @@ discovery:
 sampling:
   cpu_interval_sec: 1
   mem_interval_sec: 5
+  io_interval_sec: 1
 
 thresholds:
   cpu:
@@ -200,11 +211,16 @@ thresholds:
     pss_mb: 500
     sustain_sec: 120
     cooldown_sec: 600
+  io:
+    total_mb_s: 10
+    sustain_sec: 30
+    cooldown_sec: 300
 
 dumps:
   enable_heap: true
   max_heap_dumps: 20
   max_thread_dumps: 50
+  max_io_dumps: 50
 
 output:
   emit_html: true
@@ -234,6 +250,7 @@ cfg = PerfConfig(
     output_dir="./reports/lib-run",
     cpu_threshold_percent=80,
     mem_threshold_pss_mb=500,
+    io_threshold_mb_s=10,
 )
 
 with PerfTest(cfg) as t:
@@ -246,7 +263,8 @@ with PerfTest(cfg) as t:
 result = t.result
 cpu_alerts = sum(p["alerts"]["cpu"] for p in result["processes"])
 mem_alerts = sum(p["alerts"]["mem"] for p in result["processes"])
-print(f"CPU alerts={cpu_alerts}  Mem alerts={mem_alerts}")
+io_alerts = sum(p["alerts"]["io"] for p in result["processes"])
+print(f"CPU alerts={cpu_alerts}  Mem alerts={mem_alerts}  I/O alerts={io_alerts}")
 ```
 
 `bookmark()` 让父测试框架在时间轴上打锚点，便于 AI 做"X 场景是否引发了 CPU 飙升"类相关性归因。
@@ -263,7 +281,7 @@ print(f"CPU alerts={cpu_alerts}  Mem alerts={mem_alerts}")
 
 ```jsonc
 {
-  "schema_version": "1.0",
+  "schema_version": "1.1",
   "run": {
     "started_at": "2026-05-21 02:59:42.051",
     "duration_sec": 1812.161,
@@ -279,15 +297,18 @@ print(f"CPU alerts={cpu_alerts}  Mem alerts={mem_alerts}")
       "restart_count": 0,
       "stats": {
         "cpu_pct":    { "mean": 16.65, "p50": 8.76, "p90": 58.93, "p95": 65.37, "max": 133.95 },
-        "mem_pss_mb": { "mean": 514.81, "p50": 515.18, "p95": 538.15, "max": 546.45 }
+        "mem_pss_mb": { "mean": 514.81, "p50": 515.18, "p95": 538.15, "max": 546.45 },
+        "io_read_mb_s":  { "mean": 1.2, "p95": 4.8, "max": 8.1 },
+        "io_write_mb_s": { "mean": 2.5, "p95": 9.4, "max": 15.2 },
+        "io_total_mb_s": { "mean": 3.7, "p95": 12.6, "max": 20.3 }
       },
-      "alerts": { "cpu": 2, "mem": 3 }
+      "alerts": { "cpu": 2, "mem": 3, "io": 1 }
     }
   ],
   "incidents": [
     {
       "id": "incident-001",
-      "type": "cpu_threshold",          // 或 mem_threshold
+      "type": "cpu_threshold",          // 或 mem_threshold / io_threshold
       "process": "com.example.app",
       "pid": 12345,
       "triggered_at": "...",
@@ -298,14 +319,22 @@ print(f"CPU alerts={cpu_alerts}  Mem alerts={mem_alerts}")
   ],
   "lifecycle_events": [...],
   "bookmarks":        [...],
-  "data_files":       { "cpu": [...], "mem": [...], "lifecycle": [...] }
+  "data_files":       { "cpu": [...], "mem": [...], "io": [...], "lifecycle": [...] }
 }
 ```
 
 ### `report.html`（交互图表）
 
-Plotly 多子图（CPU% / Mem PSS / 生命周期），共享 X 轴。阈值以虚线标出，incident 触发点
-以红 X 标记（hover 展示 id、峰值）；进程重启以橙色竖线穿过所有面板。
+Plotly 三个同级子图（CPU% / Mem PSS / Storage I/O），共享 X 轴。I/O 面板同时展示
+read / write / total MB/s；阈值以虚线标出，incident 触发点以红 X 标记（hover 展示 id、
+峰值），进程生命周期事件以竖线穿过所有面板。
+
+### 存储 I/O 采集权限
+
+指标来自 `/proc/<pid>/io` 的 `read_bytes` / `write_bytes`，表示到达存储层的实际字节，
+不把纯页缓存读写误算为磁盘吞吐。root/userdebug 设备可直接采集；debuggable APK 在 Android
+的进程隔离阻止 `adb shell` 读取时会自动改用 `run-as <package>`。锁定的量产设备若目标 APK
+不可调试，I/O 会记入 `sample_failures.io`，不会用假零值污染统计。
 
 ### Heap dump 降级机制
 
@@ -324,9 +353,18 @@ cd perf_auto_test
 pytest scripts/tests/ -v
 ```
 
-覆盖：`adb shell ps` / `dumpsys meminfo` 解析（Android 8/10/12 多版本 fixture）、
+覆盖：`adb shell ps` / `dumpsys meminfo` / `/proc/<pid>/io` 解析（含 Android 多版本 fixture）、
 阈值状态机（sustain / cooldown / 边界）、CSV 按小时滚动、`report.json` schema 校验、
 PerfTest 上下文管理器、bookmark、status 心跳、SIGINT 优雅退出、退出码矩阵。
+
+Fault Lab 真机全链路测试（需设备，默认不进入普通单测）：
+
+```bash
+cd perf_auto_test/scripts
+pytest -q tests/device/test_fault_lab_perf_e2e.py \
+  --device emulator-5554 \
+  --fault-apk ../../test_apps/fault_lab/app/build/outputs/apk/debug/app-debug.apk
+```
 
 ---
 
@@ -339,3 +377,5 @@ PerfTest 上下文管理器、bookmark、status 心跳、SIGINT 优雅退出、�
 - **adb 抖动**：每次调用含 3 次重试 + 指数退避；持续失败仅记录采样缺口，不退出
 - **多设备**：必须 `--device <serial>` 显式指定，否则 preflight 以 exit 2 退出
 - **CPU% 单位**：单核归一化，与 `top` 一致；4 核全满 = 400%
+- **存储 I/O 权限**：量产锁定设备上的非 debuggable APK 可能无法读取进程级 I/O；报告通过
+  `sample_failures.io` 明确暴露数据覆盖缺口

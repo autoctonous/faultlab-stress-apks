@@ -15,7 +15,7 @@ adds duration timing + exit-code translation on top.
 from __future__ import annotations
 
 import logging
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -32,6 +32,8 @@ from .status import StatusWriter
 from .storage import (
     CPU_COLUMNS,
     CPU_SCHEMA_TAG,
+    IO_COLUMNS,
+    IO_SCHEMA_TAG,
     LIFECYCLE_COLUMNS,
     LIFECYCLE_SCHEMA_TAG,
     MEM_COLUMNS,
@@ -45,6 +47,7 @@ log = logging.getLogger(__name__)
 DEFAULT_WAIT_TIMEOUT_SEC: float = 60.0
 DEFAULT_CPU_INTERVAL_SEC: float = 1.0
 DEFAULT_MEM_INTERVAL_SEC: float = 5.0
+DEFAULT_IO_INTERVAL_SEC: float = 1.0
 DEFAULT_RESCAN_INTERVAL_SEC: float = 5.0
 DEFAULT_CPU_THRESHOLD_PERCENT: float = 80.0
 DEFAULT_CPU_SUSTAIN_SEC: float = 60.0
@@ -52,9 +55,13 @@ DEFAULT_CPU_COOLDOWN_SEC: float = 300.0
 DEFAULT_MEM_THRESHOLD_PSS_MB: float = 500.0
 DEFAULT_MEM_SUSTAIN_SEC: float = 120.0
 DEFAULT_MEM_COOLDOWN_SEC: float = 600.0
+DEFAULT_IO_THRESHOLD_MB_S: float = 10.0
+DEFAULT_IO_SUSTAIN_SEC: float = 30.0
+DEFAULT_IO_COOLDOWN_SEC: float = 300.0
 DEFAULT_ENABLE_HEAP_DUMPS: bool = True
 DEFAULT_MAX_CPU_DUMPS: int = 50
 DEFAULT_MAX_HEAP_DUMPS: int = 20
+DEFAULT_MAX_IO_DUMPS: int = 50
 DEFAULT_MAX_CONCURRENT_DUMPS: int = 2
 DEFAULT_EMIT_HTML: bool = True
 DEFAULT_STATUS_INTERVAL_SEC: float = 10.0
@@ -70,6 +77,7 @@ class PerfConfig:
 
     cpu_interval_sec: float = DEFAULT_CPU_INTERVAL_SEC
     mem_interval_sec: float = DEFAULT_MEM_INTERVAL_SEC
+    io_interval_sec: float = DEFAULT_IO_INTERVAL_SEC
     rescan_interval_sec: float = DEFAULT_RESCAN_INTERVAL_SEC
     process_filter: Optional[List[str]] = None
 
@@ -79,10 +87,14 @@ class PerfConfig:
     mem_threshold_pss_mb: float = DEFAULT_MEM_THRESHOLD_PSS_MB
     mem_sustain_sec: float = DEFAULT_MEM_SUSTAIN_SEC
     mem_cooldown_sec: float = DEFAULT_MEM_COOLDOWN_SEC
+    io_threshold_mb_s: float = DEFAULT_IO_THRESHOLD_MB_S
+    io_sustain_sec: float = DEFAULT_IO_SUSTAIN_SEC
+    io_cooldown_sec: float = DEFAULT_IO_COOLDOWN_SEC
 
     enable_heap_dumps: bool = DEFAULT_ENABLE_HEAP_DUMPS
     max_cpu_dumps: int = DEFAULT_MAX_CPU_DUMPS
     max_heap_dumps: int = DEFAULT_MAX_HEAP_DUMPS
+    max_io_dumps: int = DEFAULT_MAX_IO_DUMPS
     max_concurrent_dumps: int = DEFAULT_MAX_CONCURRENT_DUMPS
 
     emit_html: bool = DEFAULT_EMIT_HTML
@@ -117,6 +129,7 @@ class PerfTest:
         self._device_info: Optional[DeviceInfo] = None
         self._cpu_writer: Optional[CsvStreamWriter] = None
         self._mem_writer: Optional[CsvStreamWriter] = None
+        self._io_writer: Optional[CsvStreamWriter] = None
         self._lifecycle_writer: Optional[CsvStreamWriter] = None
         self._pool: Optional[CollectorPool] = None
         self._bookmarks: Optional[BookmarkWriter] = None
@@ -182,6 +195,9 @@ class PerfTest:
         self._mem_writer = CsvStreamWriter(
             self.config.output_dir, "mem", MEM_COLUMNS, MEM_SCHEMA_TAG,
         )
+        self._io_writer = CsvStreamWriter(
+            self.config.output_dir, "io", IO_COLUMNS, IO_SCHEMA_TAG,
+        )
         self._lifecycle_writer = CsvStreamWriter(
             self.config.output_dir, "lifecycle", LIFECYCLE_COLUMNS, LIFECYCLE_SCHEMA_TAG,
         )
@@ -199,11 +215,18 @@ class PerfTest:
                 self.config.mem_sustain_sec,
                 self.config.mem_cooldown_sec,
             ),
+            io=ThresholdConfig(
+                "io_total_mb_s",
+                self.config.io_threshold_mb_s,
+                self.config.io_sustain_sec,
+                self.config.io_cooldown_sec,
+            ),
         )
         dumps = DumpsConfig(
             enable_heap=self.config.enable_heap_dumps,
             max_cpu_dumps=self.config.max_cpu_dumps,
             max_heap_dumps=self.config.max_heap_dumps,
+            max_io_dumps=self.config.max_io_dumps,
             max_concurrent=self.config.max_concurrent_dumps,
         )
 
@@ -212,9 +235,11 @@ class PerfTest:
             cpu_cores=self._device_info.cpu_cores,
             cpu_writer=self._cpu_writer,
             mem_writer=self._mem_writer,
+            io_writer=self._io_writer,
             lifecycle_writer=self._lifecycle_writer,
             cpu_interval_sec=self.config.cpu_interval_sec,
             mem_interval_sec=self.config.mem_interval_sec,
+            io_interval_sec=self.config.io_interval_sec,
             rescan_interval_sec=self.config.rescan_interval_sec,
             process_filter=self.config.process_filter,
             thresholds=thresholds,
@@ -242,7 +267,9 @@ class PerfTest:
                 self._status.stop()
             if self._pool is not None:
                 self._pool.stop()
-            for w in (self._cpu_writer, self._mem_writer, self._lifecycle_writer):
+            for w in (
+                self._cpu_writer, self._mem_writer, self._io_writer, self._lifecycle_writer,
+            ):
                 if w is not None:
                     w.close()
         finally:
@@ -295,7 +322,7 @@ class PerfTest:
 
     def _query_status(self) -> Dict:
         if self._pool is None:
-            return {"processes": [], "dump_counts": {"cpu": 0, "mem": 0}}
+            return {"processes": [], "dump_counts": {"cpu": 0, "mem": 0, "io": 0}}
         procs = self._pool.current_processes()
         incidents_dir = self.config.output_dir / "incidents"
         incidents_count = 0

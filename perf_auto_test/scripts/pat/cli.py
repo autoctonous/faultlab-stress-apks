@@ -121,6 +121,8 @@ def _flatten_yaml(data: Dict[str, Any]) -> Dict[str, Any]:
         out["cpu_interval_sec"] = sampling["cpu_interval_sec"]
     if "mem_interval_sec" in sampling:
         out["mem_interval_sec"] = sampling["mem_interval_sec"]
+    if "io_interval_sec" in sampling:
+        out["io_interval_sec"] = sampling["io_interval_sec"]
 
     thresholds = data.get("thresholds", {}) or {}
     cpu_thr = thresholds.get("cpu", {}) or {}
@@ -137,6 +139,13 @@ def _flatten_yaml(data: Dict[str, Any]) -> Dict[str, Any]:
         out["mem_sustain_sec"] = mem_thr["sustain_sec"]
     if "cooldown_sec" in mem_thr:
         out["mem_cooldown_sec"] = mem_thr["cooldown_sec"]
+    io_thr = thresholds.get("io", {}) or {}
+    if "total_mb_s" in io_thr:
+        out["io_threshold_mb_s"] = io_thr["total_mb_s"]
+    if "sustain_sec" in io_thr:
+        out["io_sustain_sec"] = io_thr["sustain_sec"]
+    if "cooldown_sec" in io_thr:
+        out["io_cooldown_sec"] = io_thr["cooldown_sec"]
 
     dumps = data.get("dumps", {}) or {}
     if "enable_heap" in dumps:
@@ -145,6 +154,8 @@ def _flatten_yaml(data: Dict[str, Any]) -> Dict[str, Any]:
         out["max_heap_dumps"] = dumps["max_heap_dumps"]
     if "max_thread_dumps" in dumps:
         out["max_cpu_dumps"] = dumps["max_thread_dumps"]
+    if "max_io_dumps" in dumps:
+        out["max_io_dumps"] = dumps["max_io_dumps"]
 
     output = data.get("output", {}) or {}
     if "emit_html" in output:
@@ -168,6 +179,7 @@ def build_config(args: argparse.Namespace, yaml_path: Optional[Path]) -> PerfCon
         "wait_timeout_sec": args.wait_timeout,
         "cpu_interval_sec": args.cpu_interval,
         "mem_interval_sec": args.mem_interval,
+        "io_interval_sec": args.io_interval,
         "rescan_interval_sec": args.rescan_interval,
         "process_filter": _parse_csv_list(args.processes),
         "cpu_threshold_percent": args.cpu_threshold_percent,
@@ -176,6 +188,9 @@ def build_config(args: argparse.Namespace, yaml_path: Optional[Path]) -> PerfCon
         "mem_threshold_pss_mb": args.mem_threshold_pss_mb,
         "mem_sustain_sec": args.mem_sustain_sec,
         "mem_cooldown_sec": args.mem_cooldown_sec,
+        "io_threshold_mb_s": args.io_threshold_mb_s,
+        "io_sustain_sec": args.io_sustain_sec,
+        "io_cooldown_sec": args.io_cooldown_sec,
         "enable_heap_dumps": not args.no_heap_dumps,
         "emit_html": not args.no_html,
         "status_interval_sec": args.status_interval,
@@ -205,7 +220,7 @@ def build_config(args: argparse.Namespace, yaml_path: Optional[Path]) -> PerfCon
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="perf_auto_test",
-        description="Generic Android APK performance auto-test (CPU+Mem, "
+        description="Generic Android APK performance auto-test (CPU+Mem+Storage I/O, "
                     "threshold-based dumps, AI-friendly reports).",
     )
     p.add_argument("--package", default=None,
@@ -226,6 +241,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="CPU sampling interval seconds (default: 1.0)")
     p.add_argument("--mem-interval", type=float, default=None,
                    help="Memory sampling interval seconds (default: 5.0)")
+    p.add_argument("--io-interval", type=float, default=None,
+                   help="Storage I/O sampling interval seconds (default: 1.0)")
     p.add_argument("--rescan-interval", type=float, default=None,
                    help="Process re-discovery interval seconds (default: 5.0)")
     p.add_argument("--processes", default=None,
@@ -244,6 +261,12 @@ def build_parser() -> argparse.ArgumentParser:
                    help="Seconds Mem must stay above threshold to fire (default: 120)")
     p.add_argument("--mem-cooldown-sec", type=float, default=None,
                    help="Cooldown after a Mem dump fires (default: 600)")
+    p.add_argument("--io-threshold-mb-s", type=float, default=None,
+                   help="Storage read+write throughput threshold MB/s (default: 10)")
+    p.add_argument("--io-sustain-sec", type=float, default=None,
+                   help="Seconds storage I/O must stay above threshold (default: 30)")
+    p.add_argument("--io-cooldown-sec", type=float, default=None,
+                   help="Cooldown after a storage I/O dump fires (default: 300)")
 
     # Dumps
     p.add_argument("--no-heap-dumps", action="store_true",

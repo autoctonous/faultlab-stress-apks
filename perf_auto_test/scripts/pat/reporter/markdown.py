@@ -95,7 +95,11 @@ def render(result: dict) -> str:
         md.append("")
         md.append(_stats_row("CPU%", p["stats"]["cpu_pct"]))
         md.append(_stats_row("Mem PSS (MB)", p["stats"]["mem_pss_mb"]))
-        md.append(f"- **Alerts**: cpu={p['alerts']['cpu']}, mem={p['alerts']['mem']}")
+        md.append(_stats_row("Storage I/O total (MB/s)", p["stats"]["io_total_mb_s"]))
+        md.append(
+            f"- **Alerts**: cpu={p['alerts']['cpu']}, mem={p['alerts']['mem']}, "
+            f"io={p['alerts']['io']}"
+        )
         md.append("")
 
     # Incidents
@@ -110,12 +114,17 @@ def render(result: dict) -> str:
                 f"Top: {top[0]['name']} @ {top[0]['cpu_pct']:.1f}%"
                 if top else "—"
             )
-        else:
+        elif i["type"] == "mem_threshold":
             cats = ev.get("top_categories") or []
             heap_status = ev.get("heap_status", "?")
             evidence_summary = (
                 f"heap={heap_status}; top: {cats[0]['name']} @ {cats[0]['pss_mb']:.1f}MB"
                 if cats else f"heap={heap_status}"
+            )
+        else:
+            targets = ev.get("open_file_targets") or []
+            evidence_summary = (
+                f"open file: {targets[0]}" if targets else "I/O counters captured"
             )
         inc_rows.append([
             i["id"],
@@ -152,7 +161,7 @@ def render(result: dict) -> str:
                         md.append(f"  - `{t['name']}` (tid={t['tid']}): {t['cpu_pct']:.2f}%")
                 if ev.get("raw_file"):
                     md.append(f"- Raw: `incidents/{ev['raw_file']}`")
-            else:
+            elif i["type"] == "mem_threshold":
                 md.append(f"- Heap status: **{ev.get('heap_status', '?')}**")
                 if ev.get("fallback_reason"):
                     md.append(f"- Fallback reason: {ev['fallback_reason']}")
@@ -166,6 +175,17 @@ def render(result: dict) -> str:
                 if ev.get("hprof_file"):
                     md.append(f"- hprof: `incidents/{ev['hprof_file']}` "
                               f"({ev.get('hprof_size_bytes', 0)} bytes)")
+            else:
+                md.append(f"- Capture source: {ev.get('capture_source', 'unknown')}")
+                if ev.get("capture_error"):
+                    md.append(f"- Capture warning: {ev['capture_error']}")
+                targets = ev.get("open_file_targets") or []
+                if targets:
+                    md.append("- Open file targets:")
+                    for target in targets[:5]:
+                        md.append(f"  - `{target}`")
+                if ev.get("raw_file"):
+                    md.append(f"- Raw: `incidents/{ev['raw_file']}`")
             md.append("")
 
     # Lifecycle
@@ -197,7 +217,7 @@ def render(result: dict) -> str:
     md.append("- `report.json` — authoritative structured result")
     md.append("- `summary.md` — this file")
     md.append("- `report.html` — interactive charts")
-    for kind in ("cpu", "mem", "lifecycle"):
+    for kind in ("cpu", "mem", "io", "lifecycle"):
         for f in result["data_files"].get(kind, []):
             md.append(f"- `{f}` — {kind} time series")
     if result["incidents"]:

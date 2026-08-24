@@ -7,6 +7,7 @@ discovery:
 sampling:
   cpu_interval_sec: 1
   mem_interval_sec: 2
+  io_interval_sec: 1
 
 thresholds:
   cpu:
@@ -17,11 +18,16 @@ thresholds:
     pss_mb: 20                    # 20MB 大多数 App 起步就超
     sustain_sec: 5
     cooldown_sec: 30
+  io:
+    total_mb_s: 0.1
+    sustain_sec: 3
+    cooldown_sec: 30
 
 dumps:
   enable_heap: true
   max_heap_dumps: 5               # 限制硬盘占用
   max_thread_dumps: 10
+  max_io_dumps: 10
 
 output:
   emit_html: true

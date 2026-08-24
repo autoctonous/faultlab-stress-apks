@@ -27,6 +27,12 @@ MEM_COLUMNS: Sequence[str] = (
 )
 MEM_SCHEMA_TAG = "perf_auto_test/mem/v1"
 
+IO_COLUMNS: Sequence[str] = (
+    "timestamp", "process_name", "pid",
+    "read_mb_s", "write_mb_s", "total_mb_s", "read_ops_s", "write_ops_s",
+)
+IO_SCHEMA_TAG = "perf_auto_test/io/v1"
+
 LIFECYCLE_COLUMNS: Sequence[str] = (
     "timestamp", "process_name", "event", "old_pid", "new_pid", "gap_sec",
 )

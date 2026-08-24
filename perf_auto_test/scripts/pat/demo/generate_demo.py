@@ -33,6 +33,7 @@ CPU_CORES = 8
 
 CPU_THRESHOLD = 300.0  # %  (realistic for 8-core device)
 MEM_THRESHOLD = 400.0  # MB PSS
+IO_THRESHOLD = 24.0  # MB/s, read + write
 
 T0 = datetime(2024, 3, 15, 9, 0, 0, tzinfo=timezone.utc)
 DURATION = 900  # 15 min
@@ -45,6 +46,7 @@ PROCS = [
 
 CPU_INTERVAL = 1  # sec
 MEM_INTERVAL = 5  # sec
+IO_INTERVAL = 1  # sec
 
 OUTPUT_DIR = SCRIPTS_DIR / "reports" / "demo"
 
@@ -100,6 +102,25 @@ def mem_render(t: float) -> float:
 
 def mem_push(t: float) -> float:
     return 0.0 if t > 870 else max(0.0, 22 + rng.gauss(0, 1.5))
+
+
+def io_main(t: float) -> tuple[float, float]:
+    """Main-process physical storage throughput in MB/s."""
+    read = 1.4 + 8 * _gauss(t, 302, 24) + rng.gauss(0, 0.3)
+    write = 0.8 + 29 * _gauss(t, 742, 24) + rng.gauss(0, 0.25)
+    return max(0.0, read), max(0.0, write)
+
+
+def io_render(t: float) -> tuple[float, float]:
+    if 518 < t < 526:
+        return 0.0, 0.0
+    return max(0.0, 0.7 + rng.gauss(0, 0.15)), max(0.0, 0.25 + rng.gauss(0, 0.08))
+
+
+def io_push(t: float) -> tuple[float, float]:
+    if t > 870:
+        return 0.0, 0.0
+    return max(0.0, 0.1 + rng.gauss(0, 0.03)), max(0.0, 0.08 + rng.gauss(0, 0.02))
 
 
 # ── build CSV rows ────────────────────────────────────────────────────────────
@@ -162,6 +183,28 @@ def build_mem_rows() -> list[dict]:
     return rows
 
 
+def build_io_rows() -> list[dict]:
+    rows = []
+    generators = (io_main, io_render, io_push)
+    for i in range(DURATION // IO_INTERVAL + 1):
+        t = i * IO_INTERVAL
+        for process, generator in zip(PROCS, generators):
+            read, write = generator(t)
+            rows.append(
+                {
+                    "timestamp": ts(t),
+                    "process_name": process["name"],
+                    "pid": process["pid"],
+                    "read_mb_s": round(read, 3),
+                    "write_mb_s": round(write, 3),
+                    "total_mb_s": round(read + write, 3),
+                    "read_ops_s": round(read * 18, 2),
+                    "write_ops_s": round(write * 12, 2),
+                }
+            )
+    return rows
+
+
 # ── statistics ────────────────────────────────────────────────────────────────
 def stats(values: list[float]) -> dict:
     if not values:
@@ -179,13 +222,24 @@ def stats(values: list[float]) -> dict:
 
 
 # ── assemble report.json ──────────────────────────────────────────────────────
-def build_report(cpu_rows: list[dict], mem_rows: list[dict]) -> dict:
+def build_report(
+    cpu_rows: list[dict],
+    mem_rows: list[dict],
+    io_rows: list[dict],
+) -> dict:
     cpu_by_proc: dict[str, list[float]] = {}
     mem_by_proc: dict[str, list[float]] = {}
+    io_read_by_proc: dict[str, list[float]] = {}
+    io_write_by_proc: dict[str, list[float]] = {}
+    io_total_by_proc: dict[str, list[float]] = {}
     for r in cpu_rows:
         cpu_by_proc.setdefault(r["process_name"], []).append(r["cpu_pct"])
     for r in mem_rows:
         mem_by_proc.setdefault(r["process_name"], []).append(r["pss_mb"])
+    for r in io_rows:
+        io_read_by_proc.setdefault(r["process_name"], []).append(r["read_mb_s"])
+        io_write_by_proc.setdefault(r["process_name"], []).append(r["write_mb_s"])
+        io_total_by_proc.setdefault(r["process_name"], []).append(r["total_mb_s"])
 
     processes = []
     for p in PROCS:
@@ -202,21 +256,26 @@ def build_report(cpu_rows: list[dict], mem_rows: list[dict]) -> dict:
                 "stats": {
                     "cpu_pct": stats(cpu_by_proc.get(name, [])),
                     "mem_pss_mb": stats(mem_by_proc.get(name, [])),
+                    "io_read_mb_s": stats(io_read_by_proc.get(name, [])),
+                    "io_write_mb_s": stats(io_write_by_proc.get(name, [])),
+                    "io_total_mb_s": stats(io_total_by_proc.get(name, [])),
                 },
                 "alerts": {
                     "cpu": 2 if name == PACKAGE else 0,
                     "mem": 2 if name == PACKAGE else 0,
+                    "io": 1 if name == PACKAGE else 0,
                 },
-                "sample_failures": {"cpu": 0, "mem": 0},
+                "sample_failures": {"cpu": 0, "mem": 0, "io": 0},
             }
         )
 
     cpu_csv = "cpu_2024-03-15_09.csv"
     mem_csv = "mem_2024-03-15_09.csv"
+    io_csv = "io_2024-03-15_09.csv"
     lc_csv = "lifecycle_2024-03-15_09.csv"
 
     return {
-        "schema_version": "1.0",
+        "schema_version": "1.1",
         "run": {
             "started_at": ts(0),
             "ended_at": ts(DURATION),
@@ -237,6 +296,7 @@ def build_report(cpu_rows: list[dict], mem_rows: list[dict]) -> dict:
                 "wait_timeout_sec": 60.0,
                 "cpu_interval_sec": float(CPU_INTERVAL),
                 "mem_interval_sec": float(MEM_INTERVAL),
+                "io_interval_sec": float(IO_INTERVAL),
                 "rescan_interval_sec": 5.0,
                 "process_filter": None,
                 "cpu_threshold_percent": CPU_THRESHOLD,
@@ -245,9 +305,13 @@ def build_report(cpu_rows: list[dict], mem_rows: list[dict]) -> dict:
                 "mem_threshold_pss_mb": MEM_THRESHOLD,
                 "mem_sustain_sec": 60.0,
                 "mem_cooldown_sec": 300.0,
+                "io_threshold_mb_s": IO_THRESHOLD,
+                "io_sustain_sec": 10.0,
+                "io_cooldown_sec": 180.0,
                 "enable_heap_dumps": True,
                 "max_cpu_dumps": 50,
                 "max_heap_dumps": 20,
+                "max_io_dumps": 50,
                 "max_concurrent_dumps": 2,
                 "emit_html": True,
                 "status_interval_sec": 10.0,
@@ -256,6 +320,7 @@ def build_report(cpu_rows: list[dict], mem_rows: list[dict]) -> dict:
         "data_files": {
             "cpu": [cpu_csv],
             "mem": [mem_csv],
+            "io": [io_csv],
             "lifecycle": [lc_csv],
         },
         "processes": processes,
@@ -377,6 +442,39 @@ def build_report(cpu_rows: list[dict], mem_rows: list[dict]) -> dict:
                 },
                 "_source_file": "heap_incident-004.json",
             },
+            # ── Storage-I/O incident 005 ──────────────────────────────────
+            {
+                "id": "incident-005",
+                "type": "io_threshold",
+                "process": PACKAGE,
+                "pid": 8100,
+                "triggered_at": ts(732),
+                "threshold": {
+                    "metric": "io_total_mb_s",
+                    "value": IO_THRESHOLD,
+                    "sustain_sec": 10.0,
+                    "cooldown_sec": 180.0,
+                },
+                "observed": {
+                    "value_at_trigger": 26.7,
+                    "peak": 31.9,
+                    "duration_above_sec": 37.0,
+                },
+                "evidence": {
+                    "raw_file": "io_incident-005_pid8100.txt",
+                    "capture_source": "run_as",
+                    "capture_error": None,
+                    "counters": {
+                        "read_bytes": 624_951_296,
+                        "write_bytes": 1_844_920_320,
+                    },
+                    "open_file_targets": [
+                        "/data/user/0/com.example.perftest/cache/video-cache.bin",
+                        "/data/user/0/com.example.perftest/databases/events.db",
+                    ],
+                },
+                "_source_file": "io_incident-005.json",
+            },
         ],
         "lifecycle_events": [
             {
@@ -445,6 +543,7 @@ def main() -> None:
 
     cpu_rows = build_cpu_rows()
     mem_rows = build_mem_rows()
+    io_rows = build_io_rows()
 
     # CSVs
     write_csv(
@@ -468,6 +567,21 @@ def main() -> None:
             "stack_mb",
         ],
         mem_rows,
+    )
+    write_csv(
+        out / "io_2024-03-15_09.csv",
+        "io",
+        [
+            "timestamp",
+            "process_name",
+            "pid",
+            "read_mb_s",
+            "write_mb_s",
+            "total_mb_s",
+            "read_ops_s",
+            "write_ops_s",
+        ],
+        io_rows,
     )
 
     # Lifecycle CSV
@@ -494,11 +608,12 @@ def main() -> None:
         "cpu_incident-003_task.txt",
         "heap_incident-002_pid8100.meminfo.txt",
         "heap_incident-004_pid8100.meminfo.txt",
+        "io_incident-005_pid8100.txt",
     ]:
         (out / "incidents" / name).write_text(f"[demo placeholder: {name}]\n")
 
     # report.json
-    report = build_report(cpu_rows, mem_rows)
+    report = build_report(cpu_rows, mem_rows, io_rows)
     (out / "report.json").write_text(
         json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8"
     )

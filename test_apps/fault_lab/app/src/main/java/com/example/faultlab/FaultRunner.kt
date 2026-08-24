@@ -1,11 +1,14 @@
 package com.example.faultlab
 
-import android.app.AlarmManager
 import android.content.Context
 import android.os.Process
 import android.os.SystemClock
 import android.util.Log
 import java.io.File
+import java.io.RandomAccessFile
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.system.exitProcess
 
@@ -25,6 +28,10 @@ object FaultRunner {
     private var leakedThreadsActive = AtomicBoolean(false)
     private var wakelockHeld = AtomicBoolean(false)
     private var wakeLock: android.os.PowerManager.WakeLock? = null
+    private val perfCpuActive = AtomicBoolean(false)
+    private val perfIoActive = AtomicBoolean(false)
+    private val perfJavaHeapActive = AtomicBoolean(false)
+    private val perfJavaHeap = CopyOnWriteArrayList<ByteArray>()
 
     @Volatile
     private var logStormActive = AtomicBoolean(false)
@@ -65,7 +72,15 @@ object FaultRunner {
         Log.i(TAG, "SAT_FAULT_END id=$faultId process=${Process.myProcessName()}")
     }
 
-    fun trigger(context: Context, fault: String, faultId: String) {
+    fun trigger(
+        context: Context,
+        fault: String,
+        faultId: String,
+        durationSec: Int = 30,
+        sizeMb: Int = 96,
+        workers: Int = 2,
+        rateMbS: Int = 12,
+    ) {
         when (fault) {
             "JAVA_MAIN_CRASH" -> {
                 mark(faultId, fault)
@@ -261,10 +276,138 @@ object FaultRunner {
                 }
                 end(faultId)
             }
+            "PERF_CPU_LOAD" -> startPerfCpuLoad(
+                faultId, durationSec = durationSec, workers = workers,
+            )
+            "PERF_JAVA_HEAP_LOAD" -> startPerfJavaHeapLoad(
+                faultId, sizeMb = sizeMb,
+            )
+            "PERF_NATIVE_HEAP_LOAD" -> startPerfNativeHeapLoad(
+                faultId, sizeMb = sizeMb,
+            )
+            "PERF_STORAGE_WRITE_LOAD" -> startPerfStorageLoad(
+                context, faultId, durationSec, rateMbS, mode = "write",
+            )
+            "PERF_STORAGE_READ_LOAD" -> startPerfStorageLoad(
+                context, faultId, durationSec, rateMbS, mode = "read",
+            )
+            "PERF_STORAGE_IO_LOAD" -> startPerfStorageLoad(
+                context, faultId, durationSec, rateMbS, mode = "read_write",
+            )
             else -> {
                 Log.w(TAG, "unknown fault: $fault")
             }
         }
+    }
+
+    private fun startPerfCpuLoad(faultId: String, durationSec: Int, workers: Int) {
+        mark(faultId, "PERF_CPU_LOAD")
+        perfCpuActive.set(true)
+        val safeWorkers = workers.coerceIn(1, 16)
+        val safeDuration = durationSec.coerceIn(1, 600)
+        val done = CountDownLatch(safeWorkers)
+        repeat(safeWorkers) { index ->
+            Thread({
+                val deadline = SystemClock.elapsedRealtime() + safeDuration * 1000L
+                var state = index.toLong() + 1L
+                while (perfCpuActive.get() && SystemClock.elapsedRealtime() < deadline) {
+                    // Integer mixing is deterministic and cannot be optimized away.
+                    state = (state * 1_664_525L + 1_013_904_223L) xor (state ushr 13)
+                }
+                if (state == Long.MIN_VALUE) Log.d(TAG, "unreachable=$state")
+                done.countDown()
+            }, "pat-cpu-load-$index").start()
+        }
+        ready(faultId)
+        Thread({
+            done.await(safeDuration.toLong() + 5L, TimeUnit.SECONDS)
+            perfCpuActive.set(false)
+            end(faultId)
+        }, "pat-cpu-coordinator").start()
+    }
+
+    private fun startPerfJavaHeapLoad(faultId: String, sizeMb: Int) {
+        mark(faultId, "PERF_JAVA_HEAP_LOAD")
+        perfJavaHeapActive.set(true)
+        Thread({
+            val target = sizeMb.coerceIn(1, 384)
+            repeat(target) { index ->
+                if (!perfJavaHeapActive.get()) return@repeat
+                perfJavaHeap.add(ByteArray(1024 * 1024) { (index and 0x7f).toByte() })
+            }
+            if (perfJavaHeapActive.get()) {
+                reportResources(faultId)
+                ready(faultId)
+            }
+            end(faultId)
+        }, "pat-java-heap-load").start()
+    }
+
+    private fun startPerfNativeHeapLoad(faultId: String, sizeMb: Int) {
+        mark(faultId, "PERF_NATIVE_HEAP_LOAD")
+        Thread({
+            NativeLib.nativeHeapLeak(sizeMb.coerceIn(1, 384), 1024 * 1024)
+            reportResources(faultId)
+            ready(faultId)
+            end(faultId)
+        }, "pat-native-heap-load").start()
+    }
+
+    private fun startPerfStorageLoad(
+        context: Context,
+        faultId: String,
+        durationSec: Int,
+        rateMbS: Int,
+        mode: String,
+    ) {
+        val markerType = when (mode) {
+            "write" -> "PERF_STORAGE_WRITE_LOAD"
+            "read" -> "PERF_STORAGE_READ_LOAD"
+            else -> "PERF_STORAGE_IO_LOAD"
+        }
+        mark(faultId, markerType)
+        perfIoActive.set(true)
+        val safeDuration = durationSec.coerceIn(1, 600)
+        val safeRate = rateMbS.coerceIn(1, 64)
+        Thread({
+            val file = File(context.cacheDir, "pat-storage-load.bin")
+            val block = ByteArray(1024 * 1024) { index -> (index and 0xff).toByte() }
+            try {
+                RandomAccessFile(file, "rw").use { raf ->
+                    // Read tests need a file that is larger than a trivial page-cache hit.
+                    if (mode != "write" && raf.length() < 32L * 1024 * 1024) {
+                        repeat(32) { raf.write(block) }
+                        raf.fd.sync()
+                    }
+                    val deadline = SystemClock.elapsedRealtime() + safeDuration * 1000L
+                    var writes = 0
+                    while (perfIoActive.get() && SystemClock.elapsedRealtime() < deadline) {
+                        if (mode != "read") {
+                            if (raf.filePointer + block.size > 128L * 1024 * 1024) raf.seek(0)
+                            raf.write(block)
+                            writes++
+                            if (writes % 4 == 0) raf.fd.sync()
+                        }
+                        if (mode != "write") {
+                            if (raf.filePointer + block.size > raf.length()) {
+                                NativeLib.dropFileCache(file.absolutePath)
+                                raf.seek(0)
+                            }
+                            raf.readFully(block)
+                        }
+                        Thread.sleep((1000L / safeRate).coerceAtLeast(1L))
+                    }
+                    raf.fd.sync()
+                }
+            } catch (error: Exception) {
+                Log.e(TAG, "PAT storage load failed id=$faultId mode=$mode", error)
+            } finally {
+                perfIoActive.set(false)
+                reportResources(faultId)
+                end(faultId)
+            }
+        }, "pat-storage-$mode-load").start()
+        ready(faultId)
     }
 
     @Volatile
@@ -272,10 +415,18 @@ object FaultRunner {
 
     /** Start the :remote service, preferring the FGS path (background-start
      *  restrictions on modern APIs) and falling back to plain startService. */
-    fun startRemoteService(context: Context, mode: String, faultId: String) {
+    fun startRemoteService(
+        context: Context,
+        mode: String,
+        faultId: String,
+        durationSec: Int = 30,
+        workers: Int = 2,
+    ) {
         val intent = android.content.Intent(context, RemoteService::class.java)
         intent.putExtra("mode", mode)
         intent.putExtra("fault_id", faultId)
+        intent.putExtra("duration_sec", durationSec)
+        intent.putExtra("workers", workers)
         try {
             context.startForegroundService(intent)
         } catch (bg: IllegalStateException) {
@@ -290,6 +441,11 @@ object FaultRunner {
         // Fast synchronous cleanup: the receiver must return quickly or the
         // system kills the broadcast (IMP: RESET must never ANR).
         logStormActive.set(false)
+        perfCpuActive.set(false)
+        perfIoActive.set(false)
+        perfJavaHeapActive.set(false)
+        perfJavaHeap.clear()
+        runCatching { NativeLib.nativeHeapReset() }
         leakedThreadsActive.set(false)
         latchForThreads?.countDown()
         latchForThreads = null
@@ -307,6 +463,7 @@ object FaultRunner {
         Thread({
             runCatching { File(context.filesDir, STARTUP_CRASH_FLAG).delete() }
             runCatching { File(context.filesDir, "fill").deleteRecursively() }
+            runCatching { File(context.cacheDir, "pat-storage-load.bin").delete() }
             runCatching { context.getDatabasePath("corrupt.db").delete() }
             runCatching {
                 context.stopService(android.content.Intent(context, RemoteService::class.java))

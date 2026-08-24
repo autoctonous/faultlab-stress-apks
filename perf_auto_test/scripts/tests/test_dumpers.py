@@ -13,6 +13,7 @@ from pat.adb import AdbResult
 from pat.alerting import AlertEvent
 from pat.discovery import Process
 from pat.dumpers import heap as heap_dumper
+from pat.dumpers import storage_io as io_dumper
 from pat.dumpers import thread_cpu as thread_cpu_dumper
 from pat.dumpers.thread_cpu import parse_top_h
 
@@ -258,3 +259,42 @@ class TestHeapRun:
                                  tmp_path, enable_heap=False)
         # Without meminfo, top_categories should be empty.
         assert result["evidence"]["top_categories"] == []
+
+
+class TestStorageIoRun:
+    def test_captures_proc_io_and_open_file_targets(self, tmp_path: pathlib.Path):
+        adb = _mk_adb(shell_responses={
+            "/proc/12345/io": _mk_result(_read("proc_pid_io.txt")),
+            "/proc/12345/fd": _mk_result(
+                "lr-x------ 1 u0_a1 u0_a1 64 0 -> /data/user/0/com.foo/files/data.db\n"
+            ),
+        })
+        proc = Process(pid=12345, name="com.example.app")
+        result = io_dumper.run(adb, proc, _alert(value=12.5, metric="io_total_mb_s"), tmp_path)
+        assert result is not None
+        assert result["type"] == "io_threshold"
+        assert result["evidence"]["counters"]["write_bytes"] == 2_097_152
+        assert result["evidence"]["open_file_targets"] == [
+            "/data/user/0/com.foo/files/data.db"
+        ]
+        assert (tmp_path / result["evidence"]["raw_file"]).exists()
+        assert len(list(tmp_path.glob("io_*pid12345.json"))) == 1
+
+    def test_permission_failure_still_writes_incident(self, tmp_path: pathlib.Path):
+        adb = _mk_adb(shell_responses={})
+        proc = Process(pid=12345, name="com.example.app")
+        result = io_dumper.run(adb, proc, _alert(metric="io_total_mb_s"), tmp_path)
+        assert result is not None
+        assert result["evidence"]["capture_error"]
+        assert result["evidence"]["counters"] is None
+
+    def test_permission_failure_retries_with_run_as(self, tmp_path: pathlib.Path):
+        adb = _mk_adb(shell_responses={
+            "run-as com.example.app cat": _mk_result(_read("proc_pid_io.txt")),
+            "run-as com.example.app ls": _mk_result(""),
+        })
+        proc = Process(pid=12345, name="com.example.app:remote")
+        result = io_dumper.run(adb, proc, _alert(metric="io_total_mb_s"), tmp_path)
+        assert result["evidence"]["capture_error"] is None
+        assert result["evidence"]["capture_source"] == "run_as"
+        assert result["evidence"]["counters"]["read_bytes"] == 1_048_576

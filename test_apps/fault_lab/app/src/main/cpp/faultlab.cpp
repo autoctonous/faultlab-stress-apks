@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <csignal>
+#include <fcntl.h>
 #include <unistd.h>
 #include <vector>
 
@@ -69,6 +70,33 @@ extern "C" JNIEXPORT void JNICALL
 Java_com_example_faultlab_NativeLib_nativeHeapLeak(
     JNIEnv* /*env*/, jobject /*thiz*/, jint blocks, jint blockBytes) {
     for (int i = 0; i < blocks; ++i) {
-        g_leaked_blocks.push_back(malloc(blockBytes));
+        void* block = malloc(blockBytes);
+        if (block != nullptr) {
+            memset(block, 0xCD, blockBytes);  // commit pages so PSS observes the load
+            g_leaked_blocks.push_back(block);
+        }
     }
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_example_faultlab_NativeLib_nativeHeapReset(
+    JNIEnv* /*env*/, jobject /*thiz*/) {
+    for (void* block : g_leaked_blocks) {
+        free(block);
+    }
+    g_leaked_blocks.clear();
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_example_faultlab_NativeLib_dropFileCache(
+    JNIEnv* env, jobject /*thiz*/, jstring jpath) {
+    const char* path = env->GetStringUTFChars(jpath, nullptr);
+    const int fd = open(path, O_RDONLY | O_CLOEXEC);
+    env->ReleaseStringUTFChars(jpath, path);
+    if (fd < 0) {
+        return JNI_FALSE;
+    }
+    const int result = posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED);
+    close(fd);
+    return result == 0 ? JNI_TRUE : JNI_FALSE;
 }

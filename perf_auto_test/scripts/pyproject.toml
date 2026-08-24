@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "perf-auto-test"
 version = "0.1.0"
-description = "Generic Android APK performance auto-test: CPU/memory collection, threshold alerting, dump capture, and report generation"
+description = "Generic Android APK performance auto-test: CPU/memory/storage-I/O collection, threshold alerting, evidence capture, and report generation"
 readme = "README.md"
 requires-python = ">=3.9"
 dependencies = [
@@ -20,3 +20,8 @@ perf-auto-test = "pat.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["."]
+
+[tool.pytest.ini_options]
+markers = [
+    "perf_e2e: device end-to-end performance tests with Fault Lab",
+]

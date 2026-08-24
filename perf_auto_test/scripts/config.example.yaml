@@ -1,6 +1,11 @@
 package: com.example.app
 device: null                      # 空 = 取 `adb devices` 唯一在线设备；多台则必填 --device
 
+sampling:
+  cpu_interval_sec: 1
+  mem_interval_sec: 5
+  io_interval_sec: 1
+
 thresholds:
   cpu:
     percent: 10                   # 单核归一化（与 top 一致；4 核全满 = 400%）
@@ -8,3 +13,6 @@ thresholds:
   mem:
     pss_mb: 207
     sustain_sec: 120
+  io:
+    total_mb_s: 10                # 实际存储 read_bytes + write_bytes 的总吞吐
+    sustain_sec: 30

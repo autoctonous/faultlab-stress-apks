@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -13,6 +14,8 @@ from pat.reporter import result as result_mod
 from pat.storage import (
     CPU_COLUMNS,
     CPU_SCHEMA_TAG,
+    IO_COLUMNS,
+    IO_SCHEMA_TAG,
     LIFECYCLE_COLUMNS,
     LIFECYCLE_SCHEMA_TAG,
     MEM_COLUMNS,
@@ -35,6 +38,7 @@ def populated(tmp_path: Path) -> tuple:
     clk = _utc()
     cpu = CsvStreamWriter(tmp_path, "cpu", CPU_COLUMNS, CPU_SCHEMA_TAG, clock=lambda: clk)
     mem = CsvStreamWriter(tmp_path, "mem", MEM_COLUMNS, MEM_SCHEMA_TAG, clock=lambda: clk)
+    io = CsvStreamWriter(tmp_path, "io", IO_COLUMNS, IO_SCHEMA_TAG, clock=lambda: clk)
     life = CsvStreamWriter(tmp_path, "lifecycle", LIFECYCLE_COLUMNS, LIFECYCLE_SCHEMA_TAG, clock=lambda: clk)
     life.write_row({"timestamp": _iso(_utc()), "process_name": "com.foo",
                     "event": "new", "old_pid": 0, "new_pid": 100, "gap_sec": 0.0})
@@ -47,8 +51,12 @@ def populated(tmp_path: Path) -> tuple:
                        "pid": 100, "pss_mb": 600.0 if i < 2 else 150.0,
                        "java_heap_mb": 50, "native_heap_mb": 60, "graphics_mb": 100,
                        "code_mb": 80, "stack_mb": 10})
+        io.write_row({"timestamp": _iso(_utc(minute=i)), "process_name": "com.foo",
+                      "pid": 100, "read_mb_s": i * 0.5, "write_mb_s": i * 2.0,
+                      "total_mb_s": i * 2.5, "read_ops_s": 2, "write_ops_s": 4})
     cpu.close()
     mem.close()
+    io.close()
     life.close()
 
     incidents_dir = tmp_path / "incidents"
@@ -78,6 +86,17 @@ def populated(tmp_path: Path) -> tuple:
             "meminfo_parsed_file": "heap_..._.meminfo.json",
             "top_categories": [{"name": "Graphics", "pss_mb": 200.0}],
         },
+    }))
+    (incidents_dir / "io_2026-05-15T10-03-00.000Z_com.foo_pid100.json").write_text(json.dumps({
+        "type": "io_threshold", "process": "com.foo", "pid": 100,
+        "triggered_at": _iso(_utc(minute=3)),
+        "threshold": {"metric": "io_total_mb_s", "value": 5, "sustain_sec": 30,
+                      "cooldown_sec": 300},
+        "observed": {"value_at_trigger": 7.5, "duration_above_sec": 30.0, "peak": 10.0},
+        "evidence": {"raw_file": "io_...txt", "capture_error": None,
+                     "counters": {"read_bytes": 1024, "write_bytes": 2048,
+                                  "syscr": 2, "syscw": 4},
+                     "open_file_targets": ["/data/user/0/com.foo/files/data.db"]},
     }))
 
     result = result_mod.build(
@@ -116,6 +135,7 @@ class TestMarkdown:
         md = md_mod.render(result)
         assert "incident-001" in md
         assert "incident-002" in md
+        assert "incident-003" in md
 
     def test_top_thread_name_in_incident_detail(self, populated):
         _, result = populated
@@ -128,6 +148,16 @@ class TestMarkdown:
         md = md_mod.render(result)
         assert "non-debuggable" in md
         assert "fallback" in md
+
+    def test_storage_io_present_in_both_reports(self, populated):
+        tmp_path, result = populated
+        md = md_mod.render(result)
+        html = html_mod.render(result, tmp_path)
+        assert "Storage I/O total" in md
+        assert "Storage I/O stats" in html
+        assert "Storage I\\u002fO (MB\\u002fs)" in html
+        assert "io_threshold" in html
+        assert "/data/user/0/com.foo/files/data.db" in html
 
     def test_lifecycle_restart_event_shown(self, populated):
         _, result = populated
@@ -179,6 +209,19 @@ class TestHtml:
         )
         html = html_mod.render(result, tmp_path)
         assert "<html" in html.lower()
+
+    def test_render_warns_when_storage_io_is_unavailable(self, populated):
+        tmp_path, result = populated
+        degraded = copy.deepcopy(result)
+        degraded["incidents"] = []
+        for process in degraded["processes"]:
+            process["stats"]["io_read_mb_s"] = None
+            process["stats"]["io_write_mb_s"] = None
+            process["stats"]["io_total_mb_s"] = None
+            process["sample_failures"]["io"] = 7
+        html = html_mod.render(degraded, tmp_path)
+        assert "存储 I/O 数据不可用" in html
+        assert "0 / 7" in html
 
     def test_write_produces_file(self, populated):
         tmp_path, result = populated

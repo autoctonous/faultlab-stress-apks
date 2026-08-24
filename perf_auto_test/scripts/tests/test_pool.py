@@ -13,6 +13,7 @@ import pytest
 from pat.alerting import ThresholdConfig
 from pat.collectors.cpu import CpuSample
 from pat.collectors.memory import MemSample
+from pat.collectors.storage_io import IoSample
 from pat.discovery import Process
 from pat.pool import (
     CollectorPool,
@@ -23,6 +24,8 @@ from pat.pool import (
 from pat.storage import (
     CPU_COLUMNS,
     CPU_SCHEMA_TAG,
+    IO_COLUMNS,
+    IO_SCHEMA_TAG,
     LIFECYCLE_COLUMNS,
     LIFECYCLE_SCHEMA_TAG,
     MEM_COLUMNS,
@@ -442,7 +445,50 @@ class TestPoolAlerting:
         return ThresholdsBundle(
             cpu=ThresholdConfig("cpu_pct", 0.0, 0.0, 1000.0),
             mem=ThresholdConfig("mem_pss_mb", 0.0, 0.0, 1000.0),
+            io=ThresholdConfig("io_total_mb_s", 0.0, 0.0, 1000.0),
         )
+
+    def test_io_breach_writes_csv_and_invokes_dumper(self, tmp_path: Path):
+        proc = Process(pid=2222, name="com.io")
+        samples = [
+            IoSample(0.0, 2222, 0, 0, 0, 0, 0, 0, 0),
+            IoSample(1.0, 2222, 0, 0, 5, 7, 1_048_576, 2_097_152, 0),
+        ]
+        index = {"value": 0}
+
+        def fake_io_sample(adb, pid, package):
+            assert package == "com.io"
+            value = index["value"]
+            index["value"] += 1
+            return samples[value] if value < len(samples) else None
+
+        cpu, mem, life = _writers(tmp_path)
+        io = CsvStreamWriter(tmp_path, "io", IO_COLUMNS, IO_SCHEMA_TAG)
+        calls = []
+
+        def fake_io_dump(adb, process, alert, incidents_dir):
+            calls.append((process.pid, alert.value_at_trigger, alert.metric))
+
+        pool = CollectorPool(
+            _FakeAdb(), "com.io", cpu_cores=4,
+            cpu_writer=cpu, mem_writer=mem, io_writer=io, lifecycle_writer=life,
+            cpu_interval_sec=10, mem_interval_sec=10, io_interval_sec=0.02,
+            rescan_interval_sec=10, discover_fn=_static_discover([proc]),
+            thresholds=self._aggressive_thresholds(), incidents_dir=tmp_path / "incidents",
+            io_dump_fn=fake_io_dump,
+        )
+        with patch("pat.pool.cpu_mod.sample", return_value=None), \
+             patch("pat.pool.mem_mod.sample", return_value=None), \
+             patch("pat.pool.io_mod.sample", side_effect=fake_io_sample):
+            pool.start(initial_processes=[proc])
+            time.sleep(0.15)
+            pool.stop(join_timeout=2.0)
+        for writer in (cpu, mem, io, life):
+            writer.close()
+
+        assert calls == [(2222, pytest.approx(3.0), "io_total_mb_s")]
+        rows = _read_data_rows(next(tmp_path.glob("io_*.csv")))
+        assert rows and ",1.0,2.0,3.0,5.0,7.0" in rows[0]
 
     def test_cpu_breach_invokes_dumper(self, tmp_path: Path):
         proc = Process(pid=1234, name="com.foo")

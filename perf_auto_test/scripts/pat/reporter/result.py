@@ -17,7 +17,7 @@ import pandas as pd
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = "1.0"
+SCHEMA_VERSION = "1.1"
 REPORT_FILENAME = "report.json"
 
 
@@ -103,7 +103,9 @@ def _incidents_count_for(incidents: List[Dict], process_name: str) -> Dict[str, 
               if i.get("process") == process_name and i.get("type") == "cpu_threshold")
     mem = sum(1 for i in incidents
               if i.get("process") == process_name and i.get("type") == "mem_threshold")
-    return {"cpu": cpu, "mem": mem}
+    io = sum(1 for i in incidents
+             if i.get("process") == process_name and i.get("type") == "io_threshold")
+    return {"cpu": cpu, "mem": mem, "io": io}
 
 
 def _load_incidents(incidents_dir: Path) -> List[Dict]:
@@ -136,6 +138,7 @@ def _build_process(
     name: str,
     cpu_df: pd.DataFrame,
     mem_df: pd.DataFrame,
+    io_df: pd.DataFrame,
     life_df: pd.DataFrame,
     run_start: datetime,
     run_end: datetime,
@@ -148,6 +151,9 @@ def _build_process(
     proc_mem = (mem_df[mem_df["process_name"] == name]
                 if not mem_df.empty and "process_name" in mem_df.columns
                 else pd.DataFrame())
+    proc_io = (io_df[io_df["process_name"] == name]
+               if not io_df.empty and "process_name" in io_df.columns
+               else pd.DataFrame())
     proc_life = (life_df[life_df["process_name"] == name]
                  if not life_df.empty and "process_name" in life_df.columns
                  else pd.DataFrame())
@@ -156,6 +162,12 @@ def _build_process(
                  if "cpu_pct" in proc_cpu.columns else None)
     mem_stats = (_stats_dict(proc_mem["pss_mb"])
                  if "pss_mb" in proc_mem.columns else None)
+    io_read_stats = (_stats_dict(proc_io["read_mb_s"])
+                     if "read_mb_s" in proc_io.columns else None)
+    io_write_stats = (_stats_dict(proc_io["write_mb_s"])
+                      if "write_mb_s" in proc_io.columns else None)
+    io_total_stats = (_stats_dict(proc_io["total_mb_s"])
+                      if "total_mb_s" in proc_io.columns else None)
 
     first_seen, last_seen, intervals = _alive_intervals(proc_life, run_start, run_end)
     alive_sec = sum((end - start).total_seconds() for start, end in intervals)
@@ -173,11 +185,15 @@ def _build_process(
         "stats": {
             "cpu_pct": cpu_stats,
             "mem_pss_mb": mem_stats,
+            "io_read_mb_s": io_read_stats,
+            "io_write_mb_s": io_write_stats,
+            "io_total_mb_s": io_total_stats,
         },
         "alerts": _incidents_count_for(incidents, name),
         "sample_failures": {
             "cpu": int(fails.get("cpu", 0)),
             "mem": int(fails.get("mem", 0)),
+            "io": int(fails.get("io", 0)),
         },
     }
 
@@ -218,16 +234,18 @@ def build(
 
     cpu_files = sorted(output_dir.glob("cpu_*.csv"))
     mem_files = sorted(output_dir.glob("mem_*.csv"))
+    io_files = sorted(output_dir.glob("io_*.csv"))
     life_files = sorted(output_dir.glob("lifecycle_*.csv"))
 
     cpu_df = _read_csvs(cpu_files)
     mem_df = _read_csvs(mem_files)
+    io_df = _read_csvs(io_files)
     life_df = _read_csvs(life_files)
 
     incidents = _load_incidents(incidents_dir)
 
     process_names = set()
-    for df in (cpu_df, mem_df, life_df):
+    for df in (cpu_df, mem_df, io_df, life_df):
         if not df.empty and "process_name" in df.columns:
             process_names.update(df["process_name"].dropna().unique())
     for inc in incidents:
@@ -238,7 +256,7 @@ def build(
     process_names.update(sample_failures.keys())
 
     processes = [
-        _build_process(name, cpu_df, mem_df, life_df, started_at, ended_at,
+        _build_process(name, cpu_df, mem_df, io_df, life_df, started_at, ended_at,
                        incidents, sample_failures)
         for name in sorted(process_names)
     ]
@@ -264,6 +282,7 @@ def build(
         "data_files": {
             "cpu": [p.name for p in cpu_files],
             "mem": [p.name for p in mem_files],
+            "io": [p.name for p in io_files],
             "lifecycle": [p.name for p in life_files],
         },
     }

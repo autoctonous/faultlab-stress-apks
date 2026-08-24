@@ -3,7 +3,7 @@
 Reads CSV time-series (raw data) + result dict (metadata) and emits a
 single self-contained HTML file:
   §01 Timeline rail (SVG)
-  §02 Process overview (3 tables: meta, CPU stats, mem stats)
+  §02 Process overview (meta + CPU / memory / storage-I/O stats)
   §03 Time-series charts (Plotly Scattergl, loaded from CDN)
   §04 Incidents master-detail panel
   §05 Additional info accordion (bookmarks / config / files)
@@ -52,6 +52,7 @@ _CSS = """\
     --bg-tint:       #eef1f4;
     --accent:        #1d4ed8;
     --accent-2:      #c2410c;
+    --io:            #0e7490;
     --green:         #15803d;
     --red:           #b91c1c;
     --red-deep:      #7f1d1d;
@@ -220,6 +221,8 @@ _CSS = """\
   .chip.orange::before { background: var(--accent-2); }
   .chip.green  { color: var(--green);    background: rgba(21,128,61,0.08); border-color: rgba(21,128,61,0.3); }
   .chip.green::before  { background: var(--green); }
+  .chip.io     { color: var(--io);       background: rgba(14,116,144,0.08); border-color: rgba(14,116,144,0.3); }
+  .chip.io::before     { background: var(--io); }
   .chip.gray   { color: var(--muted);    background: var(--bg-soft); }
   .chip.gray::before   { background: var(--faint); }
   .chip.fatal  { color: var(--red);      background: rgba(185,28,28,0.10); border-color: rgba(185,28,28,0.35); }
@@ -259,8 +262,10 @@ _CSS = """\
   .filter-chip[data-type="all"][data-active="true"]            { background: var(--ink); border-color: var(--ink); }
   .filter-chip[data-type="cpu_threshold"][data-active="true"]  { background: var(--red); border-color: var(--red); }
   .filter-chip[data-type="mem_threshold"][data-active="true"]  { background: var(--accent-2); border-color: var(--accent-2); }
+  .filter-chip[data-type="io_threshold"][data-active="true"]   { background: var(--io); border-color: var(--io); }
   .filter-chip[data-type="cpu_threshold"]::before { background: var(--red); }
   .filter-chip[data-type="mem_threshold"]::before { background: var(--accent-2); }
+  .filter-chip[data-type="io_threshold"]::before  { background: var(--io); }
   .filter-chip[data-type="all"]::before           { background: var(--ink); }
   .filter-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
   .field { display: inline-flex; align-items: center; gap: 8px; font-size: var(--fs-sm); color: var(--muted); }
@@ -292,6 +297,7 @@ _CSS = """\
   }
   .inc-item.type-cpu { border-left-color: var(--red); }
   .inc-item.type-mem { border-left-color: var(--accent-2); }
+  .inc-item.type-io  { border-left-color: var(--io); }
   .inc-item:hover { background: rgba(29,78,216,0.04); }
   .inc-item.active { background: var(--bg); }
   .inc-item.flash { animation: inc-flash 1.4s ease; }
@@ -330,6 +336,7 @@ _CSS = """\
     white-space: pre-wrap;
   }
   .summary-box.mem { border-left-color: var(--accent-2); }
+  .summary-box.io { border-left-color: var(--io); }
   .sub-title { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 14px; gap: 12px; flex-wrap: wrap; }
   .sub-title .t { font-size: var(--fs-md); font-weight: 700; color: var(--ink); }
   .sub-title .c { font-size: var(--fs-sm); color: var(--muted); }
@@ -940,59 +947,63 @@ def _build_kpis(result: dict) -> str:
     processes = result.get("processes", [])
     incidents = result.get("incidents", [])
     lifecycle = result.get("lifecycle_events", [])
-    duration_sec = run.get("duration_sec", 0)
-
     proc_count = len(processes)
     restart_count = sum(p.get("restart_count", 0) for p in processes)
     gone_count = sum(1 for e in lifecycle if e.get("event") == "gone")
 
     # CPU peak across all processes
     cpu_peak = None
-    cpu_peak_proc = None
     for p in processes:
         s = (p.get("stats") or {}).get("cpu_pct") or {}
         v = s.get("max")
         if v is not None and (cpu_peak is None or v > cpu_peak):
             cpu_peak = v
-            cpu_peak_proc = p.get("name", "")
 
-    # CPU p95 of main process (shortest name = main process)
+    # Main process = shortest process name (usually the base package).
     main_proc = None
     if processes:
         main_proc = min(processes, key=lambda p: len(p.get("name", "")))
-    cpu_p95 = None
-    cpu_p95_samples = None
-    if main_proc:
-        s = (main_proc.get("stats") or {}).get("cpu_pct") or {}
-        cpu_p95 = s.get("p95")
-        cpu_p95_samples = s.get("samples")
 
     # Mem peak — track which process has the highest memory
     mem_peak = None
-    mem_peak_proc = None
     for p in processes:
         s = (p.get("stats") or {}).get("mem_pss_mb") or {}
         v = s.get("max")
         if v is not None and (mem_peak is None or v > mem_peak):
             mem_peak = v
-            mem_peak_proc = p.get("name", "")
+
+    # Storage I/O peak (actual read + write throughput)
+    io_peak = None
+    for p in processes:
+        s = (p.get("stats") or {}).get("io_total_mb_s") or {}
+        v = s.get("max")
+        if v is not None and (io_peak is None or v > io_peak):
+            io_peak = v
 
     cpu_thr = cfg.get("cpu_threshold_percent")
     mem_thr = cfg.get("mem_threshold_pss_mb")
+    io_thr = cfg.get("io_threshold_mb_s")
 
     cpu_alerts = sum(1 for i in incidents if i.get("type") == "cpu_threshold")
     mem_alerts = sum(1 for i in incidents if i.get("type") == "mem_threshold")
+    io_alerts = sum(1 for i in incidents if i.get("type") == "io_threshold")
     total_alerts = len(incidents)
+    io_sample_count = sum(
+        int((((p.get("stats") or {}).get("io_total_mb_s") or {}).get("samples", 0)))
+        for p in processes
+    )
+    io_sample_failures = sum(
+        int((p.get("sample_failures") or {}).get("io", 0)) for p in processes
+    )
+    io_unavailable = io_sample_count == 0 and io_sample_failures > 0
 
     lc_new = sum(1 for e in lifecycle if e.get("event") == "new")
     lc_restart = sum(1 for e in lifecycle if e.get("event") == "restart")
     lc_gone = sum(1 for e in lifecycle if e.get("event") == "gone")
 
     cpu_peak_str = f"{cpu_peak:.1f}" if cpu_peak is not None else "—"
-    cpu_p95_str = f"{cpu_p95:.1f}" if cpu_p95 is not None else "—"
     mem_peak_str = f"{mem_peak:.1f}" if mem_peak is not None else "—"
-    cpu_thr_str = f"{cpu_thr:.0f} %" if cpu_thr is not None else "—"
-    mem_thr_str = f"{mem_thr:.0f} MB" if mem_thr is not None else "—"
+    io_peak_str = f"{io_peak:.2f}" if io_peak is not None else "—"
 
     def _proc_short(name: str) -> str:
         if not name:
@@ -1023,14 +1034,17 @@ def _build_kpis(result: dict) -> str:
         return sub_header + "<br>" + "<br>".join(parts)
 
     cpu_peak_delta = _per_proc_delta(("cpu_pct", "max"), "%.0f%%")
-    cpu_p95_delta = _per_proc_delta(("cpu_pct", "p95"), "%.0f%%")
     mem_peak_delta = _per_proc_delta(("mem_pss_mb", "max"), "%.0f MB")
+    io_peak_delta = _per_proc_delta(("io_total_mb_s", "max"), "%.2f MB/s")
 
     cpu_alert_cls = (
         "alert" if cpu_peak is not None and cpu_thr is not None and cpu_peak > cpu_thr else ""
     )
     mem_alert_cls = (
         "alert" if mem_peak is not None and mem_thr is not None and mem_peak > mem_thr else ""
+    )
+    io_alert_cls = (
+        "alert" if io_peak is not None and io_thr is not None and io_peak > io_thr else ""
     )
     inc_cls = "alert" if total_alerts > 0 else ""
 
@@ -1039,55 +1053,53 @@ def _build_kpis(result: dict) -> str:
     # without triggering an incident, e.g. due to alerting cooldown/debounce).
     has_cpu_alert = cpu_alerts > 0
     has_mem_alert = mem_alerts > 0
-    if total_alerts == 0:
+    has_io_alert = io_alerts > 0
+    active_metrics_zh = []
+    active_metrics_en = []
+    if has_cpu_alert:
+        active_metrics_zh.append("CPU")
+        active_metrics_en.append("CPU")
+    if has_mem_alert:
+        active_metrics_zh.append("内存")
+        active_metrics_en.append("memory")
+    if has_io_alert:
+        active_metrics_zh.append("存储 I/O")
+        active_metrics_en.append("storage I/O")
+
+    if total_alerts == 0 and io_unavailable:
+        vbar_cls = "orange"
+        vbar_icon = '<circle cx="12" cy="12" r="10"/><line x1="12" y1="7" x2="12" y2="13"/><circle cx="12" cy="16.5" r="1" fill="currentColor"/>'
+        vbar_title = _zh_en(
+            "存储 I/O 数据不可用 · 性能结论不完整",
+            "Storage I/O unavailable — performance verdict is incomplete",
+        )
+        vbar_sub = _zh_en(
+            f"CPU / 内存未触发告警；I/O 采样失败 {io_sample_failures} 次，请检查 /proc 权限",
+            f"CPU / memory raised no alerts; {io_sample_failures} I/O sample(s) failed — check /proc access",
+        )
+    elif total_alerts == 0:
         vbar_cls = ""
         vbar_icon = '<circle cx="12" cy="12" r="10"/><polyline points="8,12.5 11,15.5 16,9.5"/>'
         vbar_title = _zh_en("性能指标正常 · 未触发告警", "All metrics within threshold — no alerts")
         vbar_sub = _zh_en(
-            "监控窗口内 CPU / 内存均未超过告警阈值",
-            "CPU and memory stayed within thresholds throughout the run",
+            "监控窗口内 CPU / 内存 / 存储 I/O 均未超过告警阈值",
+            "CPU, memory and storage I/O stayed within thresholds throughout the run",
         )
-    elif has_cpu_alert and has_mem_alert:
+    else:
         vbar_cls = "red"
         vbar_icon = '<circle cx="12" cy="12" r="10"/><line x1="12" y1="7" x2="12" y2="13"/><circle cx="12" cy="16.5" r="1" fill="currentColor"/>'
         vbar_title = _zh_en(
-            f"CPU 与内存均超过阈值 · 共 {total_alerts} 条告警",
-            f"CPU and memory both exceeded threshold · {total_alerts} alert(s)",
+            f"{' / '.join(active_metrics_zh)} 超过阈值 · 共 {total_alerts} 条告警",
+            f"{' / '.join(active_metrics_en)} exceeded threshold · {total_alerts} alert(s)",
         )
         vbar_sub = _zh_en(
             "查看下方告警列表定位超阈事件", "See the Incidents list below to investigate"
         )
-    elif has_cpu_alert:
-        vbar_cls = "red"
-        vbar_icon = '<circle cx="12" cy="12" r="10"/><line x1="12" y1="7" x2="12" y2="13"/><circle cx="12" cy="16.5" r="1" fill="currentColor"/>'
-        vbar_title = _zh_en(
-            f"CPU 超过阈值 {cpu_thr:.0f}% · 共 {cpu_alerts} 条告警",
-            f"CPU exceeded threshold {cpu_thr:.0f}% · {cpu_alerts} alert(s)",
-        )
-        vbar_sub = _zh_en(
-            "查看下方告警列表定位 CPU 超阈事件",
-            "See the Incidents list below for CPU threshold events",
-        )
-    elif has_mem_alert:
-        vbar_cls = "orange"
-        vbar_icon = '<path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><circle cx="12" cy="17" r="1" fill="currentColor"/>'
-        mem_thr_str = f"{mem_thr:.0f} MB" if mem_thr is not None else "—"
-        vbar_title = _zh_en(
-            f"内存超过阈值 {mem_thr_str} · 共 {mem_alerts} 条告警",
-            f"Memory exceeded threshold {mem_thr_str} · {mem_alerts} alert(s)",
-        )
-        vbar_sub = _zh_en(
-            "查看下方告警列表定位内存超阈事件",
-            "See the Incidents list below for memory threshold events",
-        )
-    else:
-        vbar_cls = "orange"
-        vbar_icon = '<path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><circle cx="12" cy="17" r="1" fill="currentColor"/>'
-        vbar_title = _zh_en(
-            f"共 {total_alerts} 条告警 · 查看下方事件列表",
-            f"{total_alerts} alert(s) — see the Incidents list below",
-        )
-        vbar_sub = _zh_en("查看下方告警列表", "See the Incidents list below to investigate")
+        if io_unavailable:
+            vbar_sub += _zh_en(
+                f"；另有 {io_sample_failures} 次 I/O 采样失败",
+                f"; plus {io_sample_failures} failed I/O sample(s)",
+            )
 
     return f"""\
   <section style="margin-top: 32px;">
@@ -1109,23 +1121,20 @@ def _build_kpis(result: dict) -> str:
         <div class="v">{_e(cpu_peak_str)}<span class="u">%</span></div>
         <div class="delta">{cpu_peak_delta}</div>
       </div>
-      <div class="kpi">
-        <div class="k">
-          {_zh_en("CPU p95", "CPU p95")}
-          <span class="help" data-popover="help-p95" tabindex="0" aria-label="what is p95">?</span>
-        </div>
-        <div class="v">{_e(cpu_p95_str)}<span class="u">%</span></div>
-        <div class="delta">{cpu_p95_delta}</div>
-      </div>
       <div class="kpi {mem_alert_cls}">
         <div class="k">{_zh_en("内存峰值", "Mem peak")}</div>
         <div class="v">{_e(mem_peak_str)}<span class="u">MB</span></div>
         <div class="delta">{mem_peak_delta}</div>
       </div>
+      <div class="kpi {io_alert_cls}">
+        <div class="k">{_zh_en("存储 I/O 峰值", "Storage I/O peak")}</div>
+        <div class="v">{_e(io_peak_str)}<span class="u">MB/s</span></div>
+        <div class="delta">{io_peak_delta}</div>
+      </div>
       <div class="kpi {inc_cls}">
         <div class="k">{_zh_en("告警事件", "Incidents")}</div>
         <div class="v">{total_alerts}<span class="u">{_zh_en("次", "events")}</span></div>
-        <div class="delta">{_zh_en(f"内存 {mem_alerts} · CPU {cpu_alerts}", f"cpu {cpu_alerts} · mem {mem_alerts}")}</div>
+        <div class="delta">{_zh_en(f"CPU {cpu_alerts} · 内存 {mem_alerts} · I/O {io_alerts}", f"cpu {cpu_alerts} · mem {mem_alerts} · I/O {io_alerts}")}</div>
       </div>
       <div class="kpi">
         <div class="k">
@@ -1150,7 +1159,6 @@ def _build_timeline(result: dict) -> str:
     lifecycle = result.get("lifecycle_events", [])
     bookmarks = result.get("bookmarks", [])
 
-    t_end = _parse_ts(run.get("ended_at", ""))
     span_str = f"{_fmt_ts(run.get('started_at'), '%H:%M:%S')}  —  {_fmt_hms(duration_sec)}  —  {_fmt_ts(run.get('ended_at'), '%H:%M:%S')}"
 
     # SVG elements
@@ -1277,9 +1285,10 @@ def _build_process_tables(result: dict) -> str:
 
     cpu_thr = cfg.get("cpu_threshold_percent")
     mem_thr = cfg.get("mem_threshold_pss_mb")
-    cpu_interval = cfg.get("cpu_interval_sec", 1)
-    mem_interval = cfg.get("mem_interval_sec", 5)
+    io_thr = cfg.get("io_threshold_mb_s")
+    io_interval = cfg.get("io_interval_sec", 1)
     cores = run.get("device", {}).get("cpu_cores", "?")
+    core_capacity = int(cores) * 100 if str(cores).isdigit() else "N×100"
 
     proc_count = len(processes)
     dur_str = _fmt_hms(duration_sec)
@@ -1304,6 +1313,7 @@ def _build_process_tables(result: dict) -> str:
         alerts = p.get("alerts", {})
         cpu_al = alerts.get("cpu", 0)
         mem_al = alerts.get("mem", 0)
+        io_al = alerts.get("io", 0)
         alert_chips = []
         if cpu_al > 0:
             alert_chips.append(
@@ -1312,6 +1322,10 @@ def _build_process_tables(result: dict) -> str:
         if mem_al > 0:
             alert_chips.append(
                 f'<span class="chip orange cnt-link" data-filter-type="mem_threshold" data-filter-proc="{_e(name)}">mem {mem_al}</span>'
+            )
+        if io_al > 0:
+            alert_chips.append(
+                f'<span class="chip io cnt-link" data-filter-type="io_threshold" data-filter-proc="{_e(name)}">I/O {io_al}</span>'
             )
         alert_html = " ".join(alert_chips) if alert_chips else _chip("0", "gray")
         restart_html = _chip(str(restarts), restart_cls) if restarts > 0 else str(restarts)
@@ -1371,8 +1385,39 @@ def _build_process_tables(result: dict) -> str:
               <td class="r">{s.get("samples", 0)}</td>
             </tr>""")
 
+    # Storage I/O stats table rows. Read/write p95 expose the direction while
+    # total throughput retains the same metric used by alerting.
+    io_rows = []
+    for p in processes:
+        name = p.get("name", "?")
+        stats = p.get("stats") or {}
+        io_failures = int((p.get("sample_failures") or {}).get("io", 0))
+        read_s = stats.get("io_read_mb_s") or {}
+        write_s = stats.get("io_write_mb_s") or {}
+        total_s = stats.get("io_total_mb_s") or {}
+        if not total_s:
+            io_rows.append(
+                f'<tr><td class="mono">{_e(name)}</td>'
+                + '<td class="r">—</td>' * 5
+                + f'<td class="r">0 / {io_failures}</td></tr>'
+            )
+            continue
+        mx = total_s.get("max", 0)
+        mx_cls = "v-red" if io_thr is not None and mx > io_thr else ""
+        io_rows.append(f"""\
+            <tr>
+              <td class="mono">{_e(name)}</td>
+              <td class="r">{read_s.get("p95", 0):.2f}</td>
+              <td class="r">{write_s.get("p95", 0):.2f}</td>
+              <td class="r">{total_s.get("mean", 0):.2f}</td>
+              <td class="r">{total_s.get("p95", 0):.2f}</td>
+              <td class="r {mx_cls}">{mx:.2f}</td>
+              <td class="r">{total_s.get("samples", 0)} / {io_failures}</td>
+            </tr>""")
+
     cpu_thr_label = f"{cpu_thr:.0f} %" if cpu_thr is not None else "—"
     mem_thr_label = f"{mem_thr:.0f} MB" if mem_thr is not None else "—"
+    io_thr_label = f"{io_thr:.1f} MB/s" if io_thr is not None else "—"
 
     return f"""\
   <section>
@@ -1406,7 +1451,7 @@ def _build_process_tables(result: dict) -> str:
 
     <div class="sub-title" style="margin: 28px 0 12px;">
       <span class="t">{_zh_en("CPU 统计", "CPU stats")}</span>
-      <span class="c">{_zh_en(f"单核归一化百分比 ({_e(cores)} 核满载 = {int(cores) * 100 if str(cores).isdigit() else "N×100"} %) · 阈值 {_e(cpu_thr_label)}", f"single-core normalised % · threshold {_e(cpu_thr_label)}")}</span>
+      <span class="c">{_zh_en(f"单核归一化百分比 ({_e(cores)} 核满载 = {core_capacity} %) · 阈值 {_e(cpu_thr_label)}", f"single-core normalised % · threshold {_e(cpu_thr_label)}")}</span>
     </div>
     <div class="table-wrap">
       <div class="table-scroll">
@@ -1445,6 +1490,27 @@ def _build_process_tables(result: dict) -> str:
         </table>
       </div>
     </div>
+
+    <div class="sub-title" style="margin: 28px 0 12px;">
+      <span class="t">{_zh_en("存储 I/O 统计", "Storage I/O stats")}</span>
+      <span class="c">{_zh_en(f"实际存储读 + 写 · 单位 MB/s · {io_interval} s 采样 · 阈值 {_e(io_thr_label)}", f"actual storage read + write · MB/s · {io_interval} s interval · threshold {_e(io_thr_label)}")}</span>
+    </div>
+    <div class="table-wrap">
+      <div class="table-scroll">
+        <table class="tbl">
+          <thead><tr>
+            <th>{_zh_en("进程", "Process")}</th>
+            <th class="r">{_zh_en("读取 p95", "Read p95")}</th>
+            <th class="r">{_zh_en("写入 p95", "Write p95")}</th>
+            <th class="r">{_zh_en("总吞吐均值", "Total mean")}</th>
+            <th class="r">{_zh_en("总吞吐 p95", "Total p95")}</th>
+            <th class="r">{_zh_en("总吞吐最大", "Total max")}</th>
+            <th class="r">{_zh_en("样本 / 失败", "Samples / failures")}</th>
+          </tr></thead>
+          <tbody>{"".join(io_rows)}</tbody>
+        </table>
+      </div>
+    </div>
   </section>"""
 
 
@@ -1457,21 +1523,23 @@ def _build_charts(result: dict, output_dir: Path) -> str:
     cfg = run.get("config_effective", {})
     cpu_thr = cfg.get("cpu_threshold_percent")
     mem_thr = cfg.get("mem_threshold_pss_mb")
+    io_thr = cfg.get("io_threshold_mb_s")
 
     cpu_df = _read_csvs(sorted(output_dir.glob("cpu_*.csv")))
     mem_df = _read_csvs(sorted(output_dir.glob("mem_*.csv")))
+    io_df = _read_csvs(sorted(output_dir.glob("io_*.csv")))
 
     processes = result.get("processes", [])
     proc_names = sorted(set(p.get("name", "") for p in processes))
     colors = _proc_colors(proc_names)
 
     fig = make_subplots(
-        rows=2,
+        rows=3,
         cols=1,
         shared_xaxes=True,
-        row_heights=[0.5, 0.5],
-        subplot_titles=("CPU %", "Memory PSS (MB)"),
-        vertical_spacing=0.10,
+        row_heights=[0.34, 0.33, 0.33],
+        subplot_titles=("CPU %", "Memory PSS (MB)", "Storage I/O (MB/s)"),
+        vertical_spacing=0.08,
     )
 
     if not cpu_df.empty and "process_name" in cpu_df.columns:
@@ -1535,8 +1603,52 @@ def _build_charts(result: dict, output_dir: Path) -> str:
             col=1,
         )
 
+    if not io_df.empty and "process_name" in io_df.columns:
+        for name in proc_names:
+            source = io_df[io_df["process_name"] == name].copy()
+            if source.empty:
+                continue
+            color = colors.get(name, "#0e7490")
+            for column, label, dash, width in (
+                ("total_mb_s", "total", "solid", 2.0),
+                ("read_mb_s", "read", "dot", 1.2),
+                ("write_mb_s", "write", "dash", 1.2),
+            ):
+                if column not in source.columns:
+                    continue
+                sub = _downsample(source.copy(), column)
+                if sub.empty:
+                    continue
+                fig.add_trace(
+                    go.Scattergl(
+                        x=sub["timestamp"].dt.strftime("%Y-%m-%d %H:%M:%S").tolist(),
+                        y=sub[column].tolist(),
+                        mode="lines",
+                        name=f"{name} · {label}",
+                        line=dict(color=color, width=width, dash=dash),
+                        legendgroup=f"io-{name}",
+                        legendgrouptitle_text="Storage I/O",
+                        showlegend=True,
+                    ),
+                    row=3,
+                    col=1,
+                )
+
+    if io_thr is not None:
+        fig.add_hline(
+            y=io_thr,
+            line_dash="dash",
+            line_color="#b91c1c",
+            annotation_text=f"total threshold {io_thr} MB/s",
+            annotation_position="top right",
+            row=3,
+            col=1,
+        )
+
     for inc in result.get("incidents", []):
-        row = 1 if inc.get("type") == "cpu_threshold" else 2
+        row = {"cpu_threshold": 1, "mem_threshold": 2, "io_threshold": 3}.get(
+            inc.get("type"), 1,
+        )
         x = inc.get("triggered_at")
         obs = inc.get("observed", {})
         y = obs.get("value_at_trigger", 0)
@@ -1560,25 +1672,18 @@ def _build_charts(result: dict, output_dir: Path) -> str:
 
     for ev in result.get("lifecycle_events", []):
         if ev.get("event") == "restart":
-            fig.add_vline(
-                x=ev.get("timestamp"),
-                line_dash="dot",
-                line_color="#c2410c",
-                opacity=0.4,
-                row=1,
-                col=1,
-            )
-            fig.add_vline(
-                x=ev.get("timestamp"),
-                line_dash="dot",
-                line_color="#c2410c",
-                opacity=0.4,
-                row=2,
-                col=1,
-            )
+            for row in (1, 2, 3):
+                fig.add_vline(
+                    x=ev.get("timestamp"),
+                    line_dash="dot",
+                    line_color="#c2410c",
+                    opacity=0.4,
+                    row=row,
+                    col=1,
+                )
 
     for bm in result.get("bookmarks", []):
-        for r in (1, 2):
+        for r in (1, 2, 3):
             fig.add_vline(
                 x=bm.get("timestamp"),
                 line_dash="solid",
@@ -1589,7 +1694,7 @@ def _build_charts(result: dict, output_dir: Path) -> str:
             )
 
     fig.update_layout(
-        height=560,
+        height=780,
         hovermode="x unified",
         hoverlabel=dict(namelength=-1),
         legend=dict(orientation="h", y=-0.04),
@@ -1600,6 +1705,7 @@ def _build_charts(result: dict, output_dir: Path) -> str:
     )
     fig.update_yaxes(title_text="CPU %", row=1, col=1, gridcolor="#e5e7eb")
     fig.update_yaxes(title_text="MB", row=2, col=1, gridcolor="#e5e7eb")
+    fig.update_yaxes(title_text="MB/s", row=3, col=1, gridcolor="#e5e7eb")
     fig.update_xaxes(gridcolor="#e5e7eb")
 
     plotly_div = fig.to_html(full_html=False, include_plotlyjs=False, div_id="perf-chart")
@@ -1609,7 +1715,7 @@ def _build_charts(result: dict, output_dir: Path) -> str:
     <div class="sec-head">
       <h2>{_zh_en("时序图表", "Time series")}</h2>
       <span class="num-tag">03</span>
-      <span class="desc">{_zh_en("2 个子图 · 共享 X 轴 · WebGL 渲染 · 点击事件标记跳转", "2 sub-plots · shared X axis · ScatterGL · click marker to jump")}</span>
+      <span class="desc">{_zh_en("CPU / 内存 / 存储 I/O 三个并列子图 · 共享 X 轴 · 点击事件标记跳转", "CPU / memory / storage I/O · 3 peer plots · shared X axis · click marker to jump")}</span>
     </div>
     <div class="charts">
       <div class="chart-plotly">
@@ -1866,6 +1972,86 @@ def _build_incident_detail_mem(inc: dict) -> str:
       </div>"""
 
 
+def _build_incident_detail_io(inc: dict) -> str:
+    inc_id = inc.get("id", "?")
+    process = inc.get("process", "?")
+    pid = inc.get("pid", "?")
+    triggered = _fmt_ts(inc.get("triggered_at"), "%Y-%m-%d %H:%M:%S UTC")
+    obs = inc.get("observed", {})
+    thr = inc.get("threshold", {})
+    evidence = inc.get("evidence", {})
+
+    value = obs.get("value_at_trigger", 0)
+    peak = obs.get("peak", 0)
+    duration = obs.get("duration_above_sec", 0)
+    cooldown = thr.get("cooldown_sec", 0)
+    sustain = thr.get("sustain_sec", 0)
+    threshold = thr.get("value", 0)
+    raw_file = evidence.get("raw_file", "")
+    capture_source = evidence.get("capture_source") or "unknown"
+    capture_error = evidence.get("capture_error")
+    counters = evidence.get("counters") or {}
+    targets = evidence.get("open_file_targets") or []
+
+    summary = (
+        f"{_zh_en('存储 I/O 总吞吐超过阈值', 'Storage I/O total throughput exceeded threshold')} "
+        f"{threshold:.2f} MB/s\n"
+        f"  {_zh_en('触发值', 'Trigger')}: {value:.2f} MB/s  ·  "
+        f"{_zh_en('峰值', 'Peak')}: {peak:.2f} MB/s  ·  "
+        f"{_zh_en('持续', 'Duration')}: {_fmt_hms(duration)}"
+    )
+    counter_rows = ""
+    if counters:
+        labels = (
+            ("read_bytes", "Storage read bytes"),
+            ("write_bytes", "Storage write bytes"),
+            ("syscr", "Read syscalls"),
+            ("syscw", "Write syscalls"),
+        )
+        counter_rows = "".join(
+            f'<tr><td>{_e(label)}</td><td class="r mono">{int(counters.get(key, 0)):,}</td></tr>'
+            for key, label in labels
+        )
+    target_rows = "".join(
+        f'<tr><td class="mono">{_e(target)}</td></tr>' for target in targets[:25]
+    )
+    files = []
+    if raw_file:
+        files.append(
+            f'<div class="file-line"><span class="k">/proc I/O + FD</span>'
+            f'<a href="incidents/{_e(raw_file)}" target="_blank">incidents/{_e(raw_file)}</a>'
+            f'<span class="file-badge txt">txt</span></div>'
+        )
+    if capture_error:
+        files.append(
+            f'<div class="file-line warn"><span class="k">capture</span><span>{_e(capture_error)}</span></div>'
+        )
+
+    return f"""\
+      <div class="detail" data-incident-detail="{_e(inc_id)}" hidden>
+        <div class="hd">
+          <h3>{_e(inc_id)}</h3>
+          {_chip("io_threshold", "io")}
+          <span class="meta">{_e(process)} · pid {_e(pid)} · {_e(triggered)}</span>
+          <span class="spacer"></span>
+          <span class="chip">{_zh_en(f"阈值 &gt; {threshold:.2f} MB/s 持续 {sustain:.0f} s", f"threshold &gt; {threshold:.2f} MB/s for {sustain:.0f} s")}</span>
+        </div>
+        <div class="stat-row">
+          <div class="stat"><div class="k">{_zh_en("触发值", "Value at trigger")}</div><div class="v">{value:.2f} MB/s</div></div>
+          <div class="stat"><div class="k">{_zh_en("峰值", "Peak")}</div><div class="v red">{peak:.2f} MB/s</div></div>
+          <div class="stat"><div class="k">{_zh_en("持续超阈", "Duration above")}</div><div class="v">{_e(_fmt_hms(duration))}</div></div>
+          <div class="stat"><div class="k">{_zh_en("冷却时间", "Cooldown")}</div><div class="v">{cooldown:.0f} s</div></div>
+        </div>
+        <div class="summary-box io">{summary}</div>
+        <div class="sub-title"><span class="t">{_zh_en("累计 I/O 计数", "Cumulative I/O counters")}</span><span class="c">/proc/{_e(pid)}/io · source={_e(capture_source)}</span></div>
+        <div class="table-wrap"><table class="tbl"><tbody>{counter_rows or '<tr><td>—</td></tr>'}</tbody></table></div>
+        <div class="sub-title" style="margin-top:24px;"><span class="t">{_zh_en("打开的文件目标", "Open file targets")}</span><span class="c">{len(targets)} captured</span></div>
+        <div class="table-wrap"><table class="tbl"><tbody>{target_rows or '<tr><td>—</td></tr>'}</tbody></table></div>
+        <div class="sub-title" style="margin-top:24px;"><span class="t">{_zh_en("现场文件", "Evidence files")}</span></div>
+        {''.join(files)}
+      </div>"""
+
+
 def _compute_severity(inc: dict) -> str:
     obs = inc.get("observed", {})
     thr = inc.get("threshold", {})
@@ -1887,6 +2073,7 @@ def _build_incidents(result: dict) -> str:
 
     cpu_count = sum(1 for i in incidents if i.get("type") == "cpu_threshold")
     mem_count = sum(1 for i in incidents if i.get("type") == "mem_threshold")
+    io_count = sum(1 for i in incidents if i.get("type") == "io_threshold")
 
     # Collect unique processes for dropdown
     procs_seen: list = []
@@ -1908,16 +2095,18 @@ def _build_incidents(result: dict) -> str:
         inc_type = inc.get("type", "")
         process = inc.get("process", "?")
         pid = inc.get("pid", "?")
-        triggered = _fmt_ts(inc.get("triggered_at"), "%H:%M:%S")
         obs = inc.get("observed", {})
         peak = obs.get("peak", 0)
         dur = obs.get("duration_above_sec", 0)
-        thr = inc.get("threshold", {})
-        thr_val = thr.get("value", 0)
-
-        type_cls = "red" if inc_type == "cpu_threshold" else "orange"
-        border_cls = "type-cpu" if inc_type == "cpu_threshold" else "type-mem"
-        peak_unit = "%" if inc_type == "cpu_threshold" else " MB"
+        type_cls = {
+            "cpu_threshold": "red", "mem_threshold": "orange", "io_threshold": "io",
+        }.get(inc_type, "gray")
+        border_cls = {
+            "cpu_threshold": "type-cpu", "mem_threshold": "type-mem", "io_threshold": "type-io",
+        }.get(inc_type, "")
+        peak_unit = {
+            "cpu_threshold": "%", "mem_threshold": " MB", "io_threshold": " MB/s",
+        }.get(inc_type, "")
         sev = _compute_severity(inc)
         sev_label_zh = {"fatal": "严重", "error": "错误", "warning": "警告"}.get(sev, sev)
         # F3: one-line summary preview
@@ -1943,8 +2132,10 @@ def _build_incidents(result: dict) -> str:
     for inc in incidents:
         if inc.get("type") == "cpu_threshold":
             detail_panels.append(_build_incident_detail_cpu(inc))
-        else:
+        elif inc.get("type") == "mem_threshold":
             detail_panels.append(_build_incident_detail_mem(inc))
+        else:
+            detail_panels.append(_build_incident_detail_io(inc))
 
     list_html = "\n".join(list_items)
     details_html = "\n".join(detail_panels)
@@ -1971,6 +2162,9 @@ def _build_incidents(result: dict) -> str:
         </button>
         <button class="filter-chip" type="button" data-type="mem_threshold">
           Mem threshold&nbsp;<span class="cnt" id="cnt-mem">({mem_count})</span>
+        </button>
+        <button class="filter-chip" type="button" data-type="io_threshold">
+          Storage I/O threshold&nbsp;<span class="cnt" id="cnt-io">({io_count})</span>
         </button>
       </div>
       <div class="filter-row">
@@ -2044,6 +2238,7 @@ def _build_footer_section(result: dict) -> str:
           <div class="g-title">{_zh_en("采集配置", "Sampling")}</div>
           {_kv("CPU 采样间隔", "CPU interval", f"{cfg.get('cpu_interval_sec', '?')} s")}
           {_kv("内存采样间隔", "Mem interval", f"{cfg.get('mem_interval_sec', '?')} s")}
+          {_kv("存储 I/O 采样间隔", "Storage I/O interval", f"{cfg.get('io_interval_sec', '?')} s")}
           {_kv("进程重扫间隔", "Rescan interval", f"{cfg.get('rescan_interval_sec', '?')} s")}
           {_kv_html("进程过滤器", "Process filter", pf_html)}
         </div>
@@ -2055,12 +2250,16 @@ def _build_footer_section(result: dict) -> str:
           {_kv("内存告警阈值", "Mem threshold", f"{cfg.get('mem_threshold_pss_mb', '?')} MB")}
           {_kv("内存持续时间", "Mem sustain", f"{cfg.get('mem_sustain_sec', '?')} s")}
           {_kv("内存冷却时间", "Mem cooldown", f"{cfg.get('mem_cooldown_sec', '?')} s")}
+          {_kv("存储 I/O 告警阈值", "Storage I/O threshold", f"{cfg.get('io_threshold_mb_s', '?')} MB/s")}
+          {_kv("存储 I/O 持续时间", "Storage I/O sustain", f"{cfg.get('io_sustain_sec', '?')} s")}
+          {_kv("存储 I/O 冷却时间", "Storage I/O cooldown", f"{cfg.get('io_cooldown_sec', '?')} s")}
         </div>
         <div class="cfg-group">
           <div class="g-title">{_zh_en("Dump 配置", "Dump caps")}</div>
           {_kv_html("启用 Heap Dump", "Enable heap dumps", heap_yn)}
           {_kv("max_cpu_dumps", "max_cpu_dumps", str(cfg.get("max_cpu_dumps", "?")))}
           {_kv("max_heap_dumps", "max_heap_dumps", str(cfg.get("max_heap_dumps", "?")))}
+          {_kv("max_io_dumps", "max_io_dumps", str(cfg.get("max_io_dumps", "?")))}
         </div>
       </div>"""
 
@@ -2081,14 +2280,16 @@ def _build_footer_section(result: dict) -> str:
         )
     for f in data_files.get("mem", []):
         file_rows.append((f, _zh_en("内存 PSS 原始时序数据", "Raw memory PSS time-series")))
+    for f in data_files.get("io", []):
+        file_rows.append((f, _zh_en("存储 I/O 原始时序数据", "Raw storage I/O time-series")))
     for f in data_files.get("lifecycle", []):
         file_rows.append((f, _zh_en("进程生命周期原始数据", "Raw process lifecycle events")))
     file_rows += [
         (
             "incidents/",
             _zh_en(
-                "每个告警的现场证据（top -H · meminfo · hprof）",
-                "Per-incident evidence (top -H · meminfo · hprof)",
+                "每个告警的现场证据（top -H · meminfo · hprof · /proc I/O）",
+                "Per-incident evidence (top -H · meminfo · hprof · /proc I/O)",
             ),
         ),
         ("status.json", _zh_en("跑测期间的实时心跳", "Live heartbeat during the run")),
@@ -2159,12 +2360,19 @@ def _build_popovers(result: dict) -> str:
             title_zh = "CPU 告警"
             title_en = "CPU alert"
             peak_str = f"{peak:.1f} %"
-        else:
+        elif inc_type == "mem_threshold":
             title_zh = "内存告警"
             title_en = "Mem alert"
             peak_str = f"{peak:.1f} MB"
             heap = ev.get("heap_status", "skipped")
             extra = f'<div class="row"><span class="lbl">Heap</span><span class="mono">{_e(heap)}</span></div>'
+        else:
+            title_zh = "存储 I/O 告警"
+            title_en = "Storage I/O alert"
+            peak_str = f"{peak:.2f} MB/s"
+            targets = ev.get("open_file_targets") or []
+            target = targets[0] if targets else "—"
+            extra = f'<div class="row"><span class="lbl">{_zh_en("文件目标", "File target")}</span><span class="mono">{_e(target)}</span></div>'
 
         inc_templates.append(f"""\
   <template data-popover-id="{_e(inc_id)}">
@@ -2302,7 +2510,7 @@ def render(result: dict, output_dir: Path) -> str:
 {footer_sec}
 
   <footer class="foot">
-    <span>perf_auto_test · schema 1.0</span>
+    <span>perf_auto_test · schema {_e(result.get("schema_version", "?"))}</span>
     <span class="mono">report.html · generated by html.py</span>
   </footer>
 </main>

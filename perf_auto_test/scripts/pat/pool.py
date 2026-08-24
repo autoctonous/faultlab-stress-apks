@@ -1,9 +1,9 @@
 """Collector pool: per-process workers + dynamic re-discovery + alert/dump triggering.
 
 A background watcher periodically calls `discovery.discover(adb, package)`
-and reconciles the set of monitored processes. Each worker's sample feeds a
-per-process threshold tracker (one for CPU, one for Mem). On state transition
-to ALERTING the pool launches a dump worker that writes evidence files into
+and reconciles the set of monitored processes. Each worker's samples feed
+per-process CPU, memory and storage-I/O threshold trackers. On state transition
+to ALERTING the pool launches an evidence worker that writes files into
 `incidents/` and a structured incident JSON (the AI/reporter source).
 """
 
@@ -21,9 +21,12 @@ from .adb import Adb
 from .alerting import AlertEvent, ThresholdConfig, ThresholdTracker
 from .collectors import cpu as cpu_mod
 from .collectors import memory as mem_mod
+from .collectors import storage_io as io_mod
 from .collectors.cpu import CpuPercentCalculator
+from .collectors.storage_io import IoRateCalculator
 from .discovery import Process
 from .dumpers import heap as heap_dumper
+from .dumpers import storage_io as storage_io_dumper
 from .dumpers import thread_cpu as thread_cpu_dumper
 from .storage import CsvStreamWriter
 from .utils import utc_now_iso
@@ -35,6 +38,7 @@ log = logging.getLogger(__name__)
 class ThresholdsBundle:
     cpu: ThresholdConfig
     mem: ThresholdConfig
+    io: ThresholdConfig = ThresholdConfig("io_total_mb_s", 10.0, 30.0, 300.0)
 
 
 @dataclass(frozen=True)
@@ -42,6 +46,7 @@ class DumpsConfig:
     enable_heap: bool = True
     max_cpu_dumps: int = 50
     max_heap_dumps: int = 20
+    max_io_dumps: int = 50
     max_concurrent: int = 2
 
 
@@ -53,10 +58,14 @@ def default_thresholds(
     mem_pss_mb: float = 500.0,
     mem_sustain_sec: float = 120.0,
     mem_cooldown_sec: float = 600.0,
+    io_mb_s: float = 10.0,
+    io_sustain_sec: float = 30.0,
+    io_cooldown_sec: float = 300.0,
 ) -> ThresholdsBundle:
     return ThresholdsBundle(
         cpu=ThresholdConfig("cpu_pct", cpu_percent, cpu_sustain_sec, cpu_cooldown_sec),
         mem=ThresholdConfig("mem_pss_mb", mem_pss_mb, mem_sustain_sec, mem_cooldown_sec),
+        io=ThresholdConfig("io_total_mb_s", io_mb_s, io_sustain_sec, io_cooldown_sec),
     )
 
 
@@ -66,8 +75,10 @@ class _Worker:
     stop: threading.Event
     cpu_thread: threading.Thread
     mem_thread: threading.Thread
+    io_thread: Optional[threading.Thread]
     cpu_tracker: ThresholdTracker
     mem_tracker: ThresholdTracker
+    io_tracker: ThresholdTracker
 
 
 def _normalize_filter(
@@ -96,9 +107,11 @@ class CollectorPool:
         cpu_cores: int,
         cpu_writer: CsvStreamWriter,
         mem_writer: CsvStreamWriter,
+        io_writer: Optional[CsvStreamWriter] = None,
         lifecycle_writer: Optional[CsvStreamWriter] = None,
         cpu_interval_sec: float = 1.0,
         mem_interval_sec: float = 5.0,
+        io_interval_sec: float = 1.0,
         rescan_interval_sec: float = 5.0,
         process_filter: Optional[Iterable[str]] = None,
         thresholds: Optional[ThresholdsBundle] = None,
@@ -107,15 +120,18 @@ class CollectorPool:
         discover_fn: Optional[Callable[[Adb, str], List[Process]]] = None,
         cpu_dump_fn: Optional[Callable] = None,
         heap_dump_fn: Optional[Callable] = None,
+        io_dump_fn: Optional[Callable] = None,
     ) -> None:
         self._adb = adb
         self._package = package
         self._cores = cpu_cores
         self._cpu_writer = cpu_writer
         self._mem_writer = mem_writer
+        self._io_writer = io_writer
         self._lifecycle_writer = lifecycle_writer
         self._cpu_interval = cpu_interval_sec
         self._mem_interval = mem_interval_sec
+        self._io_interval = io_interval_sec
         self._rescan_interval = rescan_interval_sec
         self._filter = _normalize_filter(process_filter, package)
         self._discover = discover_fn or discovery.discover
@@ -124,6 +140,7 @@ class CollectorPool:
         self._incidents_dir = Path(incidents_dir) if incidents_dir else None
         self._cpu_dump_fn = cpu_dump_fn or thread_cpu_dumper.run
         self._heap_dump_fn = heap_dump_fn or heap_dumper.run
+        self._io_dump_fn = io_dump_fn or storage_io_dumper.run
 
         self._workers: Dict[str, _Worker] = {}
         self._workers_lock = threading.RLock()
@@ -132,7 +149,7 @@ class CollectorPool:
         self._watcher: Optional[threading.Thread] = None
 
         self._dump_sem = threading.BoundedSemaphore(self._dumps_cfg.max_concurrent)
-        self._dump_counts: Dict[str, int] = {"cpu": 0, "mem": 0}
+        self._dump_counts: Dict[str, int] = {"cpu": 0, "mem": 0, "io": 0}
         self._dump_lock = threading.Lock()
 
         self._sample_failures: Dict[str, Dict[str, int]] = {}
@@ -161,6 +178,8 @@ class CollectorPool:
         for w in workers:
             w.cpu_thread.join(timeout=join_timeout)
             w.mem_thread.join(timeout=join_timeout)
+            if w.io_thread is not None:
+                w.io_thread.join(timeout=join_timeout)
 
     def current_processes(self) -> List[Process]:
         with self._workers_lock:
@@ -182,7 +201,7 @@ class CollectorPool:
 
     def _record_sample_failure(self, name: str, kind: str) -> None:
         with self._sample_failure_lock:
-            d = self._sample_failures.setdefault(name, {"cpu": 0, "mem": 0})
+            d = self._sample_failures.setdefault(name, {"cpu": 0, "mem": 0, "io": 0})
             d[kind] += 1
 
     def _passes_filter(self, p: Process) -> bool:
@@ -252,6 +271,7 @@ class CollectorPool:
         stop = threading.Event()
         cpu_tracker = ThresholdTracker(self._thresholds.cpu)
         mem_tracker = ThresholdTracker(self._thresholds.mem)
+        io_tracker = ThresholdTracker(self._thresholds.io)
         cpu_thread = threading.Thread(
             target=self._cpu_loop, args=(process, stop, cpu_tracker),
             daemon=True, name=f"cpu-{process.name}-{process.pid}",
@@ -260,14 +280,22 @@ class CollectorPool:
             target=self._mem_loop, args=(process, stop, mem_tracker),
             daemon=True, name=f"mem-{process.name}-{process.pid}",
         )
+        io_thread = None
+        if self._io_writer is not None:
+            io_thread = threading.Thread(
+                target=self._io_loop, args=(process, stop, io_tracker),
+                daemon=True, name=f"io-{process.name}-{process.pid}",
+            )
         worker = _Worker(
             process=process, stop=stop,
-            cpu_thread=cpu_thread, mem_thread=mem_thread,
-            cpu_tracker=cpu_tracker, mem_tracker=mem_tracker,
+            cpu_thread=cpu_thread, mem_thread=mem_thread, io_thread=io_thread,
+            cpu_tracker=cpu_tracker, mem_tracker=mem_tracker, io_tracker=io_tracker,
         )
         self._workers[process.name] = worker
         cpu_thread.start()
         mem_thread.start()
+        if io_thread is not None:
+            io_thread.start()
         self._write_lifecycle(lifecycle_event, process,
                               old_pid=old_pid, gap_sec=gap_sec)
         log.info("worker added: %s pid=%d (event=%s)",
@@ -360,6 +388,38 @@ class CollectorPool:
             if stop.wait(self._mem_interval):
                 break
 
+    def _io_loop(
+        self, process: Process, stop: threading.Event, tracker: ThresholdTracker,
+    ) -> None:
+        assert self._io_writer is not None
+        calc = IoRateCalculator()
+        while not stop.is_set() and not self._global_stop.is_set():
+            try:
+                sample = io_mod.sample(self._adb, process.pid, self._package)
+            except Exception:
+                log.exception("storage I/O sample failed for pid=%d", process.pid)
+                sample = None
+            if sample is None:
+                self._record_sample_failure(process.name, "io")
+            else:
+                rate = calc.update(sample)
+                if rate is not None:
+                    self._io_writer.write_row({
+                        "timestamp": utc_now_iso(),
+                        "process_name": process.name,
+                        "pid": process.pid,
+                        "read_mb_s": round(rate.read_mb_s, 3),
+                        "write_mb_s": round(rate.write_mb_s, 3),
+                        "total_mb_s": round(rate.total_mb_s, 3),
+                        "read_ops_s": round(rate.read_ops_s, 2),
+                        "write_ops_s": round(rate.write_ops_s, 2),
+                    })
+                    event = tracker.feed(rate.timestamp, rate.total_mb_s)
+                    if event is not None:
+                        self._fire_dump("io", process, event)
+            if stop.wait(self._io_interval):
+                break
+
     # -------- dump triggering --------
 
     def _fire_dump(
@@ -368,8 +428,11 @@ class CollectorPool:
         if self._incidents_dir is None:
             log.warning("alert fired but no incidents_dir configured; skipping dump")
             return
-        cap = (self._dumps_cfg.max_cpu_dumps if kind == "cpu"
-               else self._dumps_cfg.max_heap_dumps)
+        cap = {
+            "cpu": self._dumps_cfg.max_cpu_dumps,
+            "mem": self._dumps_cfg.max_heap_dumps,
+            "io": self._dumps_cfg.max_io_dumps,
+        }[kind]
         with self._dump_lock:
             if self._dump_counts[kind] >= cap:
                 log.warning("max %s dumps (%d) reached; skipping", kind, cap)
@@ -390,11 +453,13 @@ class CollectorPool:
         try:
             if kind == "cpu":
                 self._cpu_dump_fn(self._adb, process, alert, self._incidents_dir)
-            else:
+            elif kind == "mem":
                 self._heap_dump_fn(
                     self._adb, process, alert, self._incidents_dir,
                     enable_heap=self._dumps_cfg.enable_heap,
                 )
+            else:
+                self._io_dump_fn(self._adb, process, alert, self._incidents_dir)
         except Exception:
             log.exception("dump failed for %s/%s", kind, process.name)
         finally:

@@ -62,9 +62,11 @@ class TestBuildParser:
             "--package", "com.foo", "--output", "/tmp/x",
             "--cpu-threshold-percent", "70",
             "--mem-threshold-pss-mb", "300",
+            "--io-threshold-mb-s", "8",
         ])
         assert ns.cpu_threshold_percent == 70.0
         assert ns.mem_threshold_pss_mb == 300.0
+        assert ns.io_threshold_mb_s == 8.0
 
     def test_headless_flags(self):
         ns = cli.build_parser().parse_args([
@@ -83,10 +85,11 @@ class TestBuildConfig:
     def _args(self, **overrides):
         defaults = dict(
             package="com.foo", output="/tmp/x", duration=300.0, device=None,
-            wait_timeout=None, cpu_interval=None, mem_interval=None,
+            wait_timeout=None, cpu_interval=None, mem_interval=None, io_interval=None,
             rescan_interval=None, processes=None,
             cpu_threshold_percent=None, cpu_sustain_sec=None, cpu_cooldown_sec=None,
             mem_threshold_pss_mb=None, mem_sustain_sec=None, mem_cooldown_sec=None,
+            io_threshold_mb_s=None, io_sustain_sec=None, io_cooldown_sec=None,
             no_heap_dumps=False, status_interval=None,
             no_html=False,
             quiet=False, verbose=False, log_json=False, config=None,

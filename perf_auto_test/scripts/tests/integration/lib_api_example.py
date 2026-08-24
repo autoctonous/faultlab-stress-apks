@@ -37,6 +37,7 @@ def main(package: str, output_dir: Path) -> int:
         wait_timeout_sec=30,
         cpu_interval_sec=1.0,
         mem_interval_sec=3.0,
+        io_interval_sec=1.0,
         rescan_interval_sec=5.0,
         # Aggressive thresholds so a short run produces something:
         cpu_threshold_percent=20.0,
@@ -45,6 +46,9 @@ def main(package: str, output_dir: Path) -> int:
         mem_threshold_pss_mb=100.0,
         mem_sustain_sec=5.0,
         mem_cooldown_sec=30.0,
+        io_threshold_mb_s=1.0,
+        io_sustain_sec=3.0,
+        io_cooldown_sec=30.0,
         status_interval_sec=5.0,
     )
 
@@ -61,7 +65,7 @@ def main(package: str, output_dir: Path) -> int:
     result = t.result
     schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
     jsonschema.validate(result, schema)
-    print(f"[lib_api_example] schema OK", file=sys.stderr)
+    print("[lib_api_example] schema OK", file=sys.stderr)
 
     bookmarks = result["bookmarks"]
     assert len(bookmarks) == 3, f"expected 3 bookmarks, got {len(bookmarks)}"
@@ -75,12 +79,18 @@ def main(package: str, output_dir: Path) -> int:
     for p in result["processes"]:
         cpu = p["stats"]["cpu_pct"]
         mem = p["stats"]["mem_pss_mb"]
+        io = p["stats"]["io_total_mb_s"]
         cpu_str = f"mean={cpu['mean']:.1f} p95={cpu['p95']:.1f} max={cpu['max']:.1f}" if cpu else "(no samples)"
         mem_str = f"mean={mem['mean']:.1f} max={mem['max']:.1f}" if mem else "(no samples)"
+        io_str = f"mean={io['mean']:.1f} p95={io['p95']:.1f} max={io['max']:.1f}" if io else "(no samples)"
         print(f"    - {p['name']}:")
         print(f"        CPU: {cpu_str}")
         print(f"        Mem: {mem_str}")
-        print(f"        alerts: cpu={p['alerts']['cpu']} mem={p['alerts']['mem']}")
+        print(f"        I/O: {io_str}")
+        print(
+            f"        alerts: cpu={p['alerts']['cpu']} mem={p['alerts']['mem']} "
+            f"io={p['alerts']['io']}"
+        )
     print(f"  Incidents: {len(result['incidents'])}")
     print(f"  Bookmarks: {[b['label'] for b in bookmarks]}")
     print()

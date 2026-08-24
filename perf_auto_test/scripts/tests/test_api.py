@@ -140,7 +140,7 @@ class TestPerfTestHappyPath:
             t.start()
             time.sleep(0.10)
             t.stop()
-        assert t.result["schema_version"] == "1.0"
+        assert t.result["schema_version"] == "1.1"
         assert t.result["run"]["package"] == "com.foo"
 
     def test_bookmark_recorded_in_report(self, tmp_path):
