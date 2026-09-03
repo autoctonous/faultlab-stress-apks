@@ -126,7 +126,16 @@
         "triggered_at":  { "type": "string" },
         "threshold":     { "type": "object" },
         "observed":      { "type": "object" },
-        "evidence":      { "type": "object" }
+        "evidence": {
+          "type": "object",
+          "properties": {
+            "logcat_file": { "type": ["string", "null"] },
+            "logcat_status": { "enum": ["ok", "empty", "failed"] },
+            "logcat_error": { "type": ["string", "null"] },
+            "logcat_captured_at": { "type": "string" },
+            "logcat_truncated": { "type": "boolean" }
+          }
+        }
       }
     },
     "lifecycle_event": {

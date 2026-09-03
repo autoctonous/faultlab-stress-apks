@@ -153,6 +153,13 @@ def render(result: dict) -> str:
                       f"({i['threshold']['metric']}), sustained {i['observed']['duration_above_sec']:.0f}s")
             md.append(f"- Peak: {i['observed']['peak']:.2f}")
             ev = i.get("evidence", {})
+            if ev.get("logcat_file"):
+                md.append(f"- Logcat: [incident log](incidents/{ev['logcat_file']}) "
+                          f"(status={ev.get('logcat_status', 'unknown')})")
+            else:
+                md.append(f"- Logcat: {ev.get('logcat_status', 'not_captured')}")
+            if ev.get("logcat_error"):
+                md.append(f"- Logcat warning: {ev['logcat_error']}")
             if i["type"] == "cpu_threshold":
                 tops = ev.get("top_threads") or []
                 if tops:

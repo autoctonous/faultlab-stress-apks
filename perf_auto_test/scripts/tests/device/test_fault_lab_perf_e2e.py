@@ -98,6 +98,12 @@ def test_fault_lab_covers_cpu_memory_io_multiprocess_and_reports(
 
     incident_types = {item["type"] for item in report["incidents"]}
     assert {"cpu_threshold", "mem_threshold", "io_threshold"} <= incident_types
+    for incident in report["incidents"]:
+        evidence = incident["evidence"]
+        assert evidence["logcat_status"] in {"ok", "empty"}, evidence
+        log_path = output / "incidents" / evidence["logcat_file"]
+        assert log_path.suffix == ".log"
+        assert log_path.stat().st_size > 0
 
     for kind in ("cpu", "mem", "io", "lifecycle"):
         names = report["data_files"][kind]
@@ -114,3 +120,5 @@ def test_fault_lab_covers_cpu_memory_io_multiprocess_and_reports(
     html = (output / "report.html").read_text(encoding="utf-8")
     assert "Storage I/O" in html
     assert "io_threshold" in html
+    assert "logcat" in html
+    assert all(incident["evidence"]["logcat_file"] in html for incident in report["incidents"])

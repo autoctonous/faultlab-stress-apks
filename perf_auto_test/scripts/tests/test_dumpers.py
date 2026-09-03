@@ -34,7 +34,6 @@ def _mk_adb(shell_responses: Dict[str, AdbResult] = None,
     run_responses = run_responses or {}
     adb = MagicMock()
     shell_keys = sorted(shell_responses.keys(), key=len, reverse=True)
-    run_keys = sorted(run_responses.keys(), key=len, reverse=True)
 
     def fake_shell(cmd, **kwargs):
         for k in shell_keys:
@@ -265,6 +264,7 @@ class TestStorageIoRun:
     def test_captures_proc_io_and_open_file_targets(self, tmp_path: pathlib.Path):
         adb = _mk_adb(shell_responses={
             "/proc/12345/io": _mk_result(_read("proc_pid_io.txt")),
+            "logcat -d": _mk_result("09-03 10:00:00.000 12345 12345 I PAT: io test\n"),
             "/proc/12345/fd": _mk_result(
                 "lr-x------ 1 u0_a1 u0_a1 64 0 -> /data/user/0/com.foo/files/data.db\n"
             ),
@@ -279,6 +279,8 @@ class TestStorageIoRun:
         ]
         assert (tmp_path / result["evidence"]["raw_file"]).exists()
         assert len(list(tmp_path.glob("io_*pid12345.json"))) == 1
+        assert result["evidence"]["logcat_status"] == "ok"
+        assert (tmp_path / result["evidence"]["logcat_file"]).is_file()
 
     def test_permission_failure_still_writes_incident(self, tmp_path: pathlib.Path):
         adb = _mk_adb(shell_responses={})
@@ -298,3 +300,28 @@ class TestStorageIoRun:
         assert result["evidence"]["capture_error"] is None
         assert result["evidence"]["capture_source"] == "run_as"
         assert result["evidence"]["counters"]["read_bytes"] == 1_048_576
+
+
+@pytest.mark.parametrize("kind", ["cpu", "mem", "io"])
+@pytest.mark.parametrize("log_failure", [False, True])
+def test_all_dumpers_persist_logcat_metadata(tmp_path, kind, log_failure):
+    adb = _mk_adb(shell_responses={
+        "logcat -d": _mk_result("09-03 10:00:00.000 12345 12345 I PAT: evidence\n",
+                                  rc=1 if log_failure else 0),
+        "top -H": _mk_result(_read("top_h_sample.txt")),
+        "dumpsys meminfo": _mk_result(_read("meminfo_android12.txt")),
+        "/proc/12345/io": _mk_result(_read("proc_pid_io.txt")),
+    })
+    proc = Process(pid=12345, name="com.foo")
+    dumper = {"cpu": thread_cpu_dumper.run, "mem": heap_dumper.run, "io": io_dumper.run}[kind]
+    extra = {"enable_heap": False} if kind == "mem" else {}
+    incident = dumper(adb, proc, _alert(), tmp_path, **extra)
+    assert incident is not None  # log failures must not lose the incident
+    evidence = incident["evidence"]
+    assert evidence["logcat_status"] == ("failed" if log_failure else "ok")
+    if not log_failure:
+        assert (tmp_path / evidence["logcat_file"]).read_text().endswith("PAT: evidence\n")
+    metadata = [json.loads(p.read_text()) for p in tmp_path.glob("*.json")]
+    stored = next(m for m in metadata if m.get("type") == incident["type"])
+    assert stored["evidence"] == evidence
+    assert adb.shell.call_args_list[0].args[0].startswith("logcat -d")

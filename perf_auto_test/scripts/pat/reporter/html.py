@@ -190,6 +190,29 @@ _CSS = """\
   .sw.gr { background: var(--gray); }
   .sw.b  { background: var(--accent); width: 2px; height: 13px; border-radius: 0; }
   .rail-svg { width: 100%; height: 70px; display: block; }
+  .timeline-group { margin-top: 20px; }
+  .timeline-group + .timeline-group { border-top: 1px solid var(--rule-2); padding-top: 18px; }
+  .timeline-group-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 16px; margin-bottom: 10px; }
+  .timeline-group-head h3 { margin: 0; font-size: var(--fs-sm); font-weight: 600; }
+  .timeline-group-head .hint, .timeline-empty { color: var(--muted); font-size: var(--fs-sm); }
+  .timeline-events { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr)); gap: 8px; max-height: 340px; overflow-y: auto; padding: 3px; }
+  .timeline-event { display: flex; align-items: baseline; gap: 10px; min-width: 0; padding: 10px 12px; border: 1px solid var(--rule-2); border-radius: 5px; background: var(--bg-soft); color: var(--ink-2); font: inherit; font-size: var(--fs-sm); text-align: left; }
+  button.timeline-event { cursor: pointer; }
+  button.timeline-event:hover { border-color: var(--red); }
+  button.timeline-event:focus-visible { outline: 2px solid var(--red); outline-offset: 1px; }
+  .timeline-event .event-label { overflow-wrap: anywhere; min-width: 0; }
+  .timeline-event .event-time { white-space: nowrap; flex-shrink: 0; }
+  .timeline-event.incident { color: var(--red); }
+  .rail-note { color: var(--muted); font-size: var(--fs-sm); margin-top: 16px; }
+  .chart-key { display: flex; flex-wrap: wrap; gap: 18px 32px; padding: 18px 24px; border-top: 1px solid var(--rule-2); }
+  .chart-key-group { min-width: 0; flex: 1 1 280px; }
+  .chart-key-title { font-size: var(--fs-sm); font-weight: 600; margin-bottom: 8px; }
+  .chart-key-items { display: flex; flex-wrap: wrap; gap: 8px 16px; }
+  .chart-process { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; overflow-wrap: anywhere; border: 1px solid var(--rule); border-radius: 4px; background: var(--bg); color: var(--ink); padding: 6px 10px; font: inherit; font-size: var(--fs-sm); cursor: pointer; text-align: left; }
+  .chart-process[aria-pressed="false"] { opacity: 0.45; text-decoration: line-through; }
+  .line-key { display: inline-block; width: 24px; flex-shrink: 0; border-top: 2px solid currentColor; vertical-align: middle; margin-right: 4px; }
+  .line-key.read { border-top-style: dotted; }
+  .line-key.write { border-top-style: dashed; }
   .rail-axis { display: flex; justify-content: space-between; font-family: "SF Mono","JetBrains Mono",Menlo,monospace; font-size: var(--fs-xs); color: var(--muted); margin-top: 8px; }
   .rail-axis.slanted { align-items: flex-start; height: 44px; margin-top: 6px; overflow: hidden; }
   .rail-axis.slanted span { display: inline-block; transform: rotate(-32deg); transform-origin: top left; white-space: nowrap; font-size: var(--fs-xs); color: var(--muted); }
@@ -233,7 +256,7 @@ _CSS = """\
   .chip.cnt-link { cursor: pointer; }
   .chip.cnt-link:hover { filter: brightness(0.9); }
 
-  .v-red    { color: var(--red); font-weight: 600; }
+  .v-red, table.tbl td.v-red { color: var(--red); font-weight: 600; }
   .v-orange, table.tbl td.v-orange { color: var(--accent-2); font-weight: 600; }
   .v-muted  { color: var(--faint); }
 
@@ -279,7 +302,7 @@ _CSS = """\
   .field input[type="search"]::placeholder { color: var(--faint); }
 
   /* INCIDENTS */
-  .md { display: grid; grid-template-columns: 360px 1fr; border: 1px solid var(--rule); border-radius: 0 0 6px 6px; background: var(--bg); overflow: hidden; }
+  .md { display: grid; grid-template-columns: 360px minmax(0, 1fr); border: 1px solid var(--rule); border-radius: 0 0 6px 6px; background: var(--bg); overflow: hidden; }
   .md .list { border-right: 1px solid var(--rule); background: var(--bg-soft); }
   .md .list-head { padding: 14px 22px; border-bottom: 1px solid var(--rule); display: flex; justify-content: space-between; align-items: baseline; }
   .md .list-head .t { font-size: var(--fs-sm); font-weight: 700; color: var(--ink); text-transform: uppercase; letter-spacing: 0.06em; }
@@ -309,7 +332,8 @@ _CSS = """\
   .inc-item .row1 .id { font-family: "SF Mono",Menlo,monospace; font-size: var(--fs-sm); font-weight: 600; color: var(--ink-3); }
   .inc-item .row2 { font-family: "SF Mono",Menlo,monospace; font-size: var(--fs-xs); color: var(--muted); margin-bottom: 6px; }
   .inc-item .row3 { font-size: var(--fs-sm); color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .detail { padding: 30px 34px; min-height: 480px; }
+  .detail { padding: 30px 34px; min-height: 480px; min-width: 0; }
+  .detail .table-wrap { overflow-x: auto; }
   .detail[hidden] { display: none; }
   .detail-empty { padding: 60px 34px; text-align: center; color: var(--muted); font-size: var(--fs-md); line-height: 1.7; }
   .detail-empty .hint { color: var(--faint); font-size: var(--fs-sm); margin-top: 8px; }
@@ -351,14 +375,14 @@ _CSS = """\
   .bars.mem .row .fill { background: var(--red); opacity: 0.78; }
   .bar-pct { position: absolute; top: 50%; transform: translateY(-50%); font-size: 11px; font-weight: 600; color: var(--ink-3); white-space: nowrap; font-variant-numeric: tabular-nums; }
   .file-line {
-    display: flex; align-items: center; gap: 10px;
+    display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
     padding: 10px 14px;
     background: var(--bg-soft); border: 1px solid var(--rule-2); border-radius: 4px;
     font-family: "SF Mono", Menlo, monospace; font-size: var(--fs-sm);
     color: var(--ink); margin-bottom: 8px; word-break: break-all;
   }
   .file-line .k { color: var(--muted); font-size: var(--fs-xs); text-transform: uppercase; letter-spacing: 0.06em; font-weight: 700; flex-shrink: 0; }
-  .file-line a { color: var(--accent); text-decoration: none; }
+  .file-line a { color: var(--accent); text-decoration: none; min-width: 0; overflow-wrap: anywhere; flex: 1 1 260px; }
   .file-line a:hover { text-decoration: underline; }
   .file-line.warn { border-left: 3px solid var(--accent-2); background: rgba(194,65,12,0.06); }
   .file-line.warn .k { color: var(--accent-2); }
@@ -689,7 +713,7 @@ _JS = """\
 
   /* ── Timeline rail: hover popovers + click-to-jump ──────────────────────── */
   (function () {
-    const rail = document.querySelector('.rail-svg');
+    const rail = document.querySelector('.rail');
     if (!rail) return;
     const host = document.getElementById('popover-host');
 
@@ -742,9 +766,9 @@ _JS = """\
 
     /* click: jump for incidents, stopPropagation to suppress click-popover */
     rail.addEventListener('click', (e) => {
-      e.stopPropagation();
       const trigger = e.target.closest('[data-jump-incident]');
       if (trigger && typeof window.jumpToIncident === 'function') {
+        e.stopPropagation();
         window.jumpToIncident(trigger.getAttribute('data-jump-incident'));
       }
     });
@@ -1161,80 +1185,95 @@ def _build_timeline(result: dict) -> str:
 
     span_str = f"{_fmt_ts(run.get('started_at'), '%H:%M:%S')}  —  {_fmt_hms(duration_sec)}  —  {_fmt_ts(run.get('ended_at'), '%H:%M:%S')}"
 
-    # SVG elements
+    # Preserve real time positions on the overview. Dense points are counted
+    # together, while every event remains individually readable below the rail.
+    entries = []
+    for ev in lifecycle:
+        label = f"{ev.get('event', '?')} · {ev.get('process', '?')}"
+        color = {"new": "#15803d", "restart": "#c2410c"}.get(ev.get("event"), "#4b5563")
+        entries.append((ev.get("timestamp"), label, "", "process", color))
+    for inc in incidents:
+        entries.append((inc.get("triggered_at"), inc.get("id", "?"),
+                        inc.get("id", "?"), "incident", "#b91c1c"))
+    for bm in bookmarks:
+        entries.append((bm.get("timestamp"), bm.get("label", ""), "", "bookmark", "#1d4ed8"))
+    entries = sorted(
+        (entry for entry in entries if _parse_ts(entry[0]) is not None),
+        key=lambda entry: _parse_ts(entry[0]),
+    )
+
+    groups = []
+    event_rows = {"incident": [], "process": [], "bookmark": []}
+    for timestamp, label, popover, kind, color in entries:
+        is_incident = kind == "incident"
+        x = max(16.0, min(1184.0, _rail_x(timestamp, t0, duration_sec)))
+        if not groups or x - groups[-1][-1][0] >= 40:
+            groups.append([])
+        groups[-1].append((x, label, is_incident, color))
+        attr = f' data-popover="{_e(popover)}"' if popover else ""
+        if is_incident:
+            attr += f' data-jump-incident="{_e(popover)}"'
+        tag = "button" if is_incident else "div"
+        button_type = ' type="button"' if tag == "button" else ""
+        event_rows[kind].append(
+            f'<{tag}{button_type} class="timeline-event{" incident" if is_incident else ""}"{attr}>'
+            f'<span class="event-time mono">{_e(_fmt_ts_ms(timestamp))}</span>'
+            f'<span class="event-label">{_e(label)}</span></{tag}>'
+        )
+
     svg_parts = [
         '<line x1="0" y1="48" x2="1200" y2="48" stroke="#d1d5db" stroke-width="1"/>',
-        '<g stroke="#9ca3af" stroke-width="1">',
     ]
-    # 11 tick marks
     for i in range(11):
-        x = i * 120
-        svg_parts.append(f'<line x1="{x}" y1="46" x2="{x}" y2="50"/>')
-    svg_parts.append("</g>")
-
-    # lifecycle dots — clamp x so dots don't clip at SVG edges
-    # Stack dots vertically when multiple events share the same x pixel position.
-    ev_color = {"new": "#15803d", "restart": "#c2410c", "gone": "#4b5563"}
-    x_slots: dict = {}
-    for i, ev in enumerate(lifecycle):
-        x = max(6.0, min(1194.0, _rail_x(ev.get("timestamp"), t0, duration_sec)))
-        x_key = int(x)
-        slot = x_slots.get(x_key, 0)
-        x_slots[x_key] = slot + 1
-        cy = 30 - slot * 12
-        color = ev_color.get(ev.get("event", ""), "#4b5563")
+        svg_parts.append(f'<line x1="{i * 120}" y1="46" x2="{i * 120}" y2="50" stroke="#9ca3af"/>')
+    for group in groups:
+        x = sum(item[0] for item in group) / len(group)
+        color = "#b91c1c" if any(item[2] for item in group) else "#4b5563"
+        if len(group) == 1:
+            color = group[0][3]
+        title = _e(" · ".join(item[1] for item in group))
+        count = len(group)
+        radius = 14 if count > 1 else 5
         svg_parts.append(
-            f'<circle cx="{x:.1f}" cy="{cy}" r="5" fill="{color}" '
-            f'data-popover="lc-{i}" style="cursor:pointer"/>'
+            f'<g class="rail-cluster" data-count="{count}">'
+            f'<title>{title}</title>'
+            f'<line x1="{x:.1f}" y1="32" x2="{x:.1f}" y2="48" stroke="{color}"/>'
         )
-
-    # incident X marks — stagger text labels vertically when incidents are close
-    _INC_TEXT_Y = [11, 22]  # two alternating y levels (baseline px from SVG top)
-    _INC_TEXT_MIN_X = 70  # estimated text width + buffer to detect overlap
-    _inc_placed: list = []  # (x, text_y) of already-placed labels
-
-    for inc in incidents:
-        x = max(8.0, min(1192.0, _rail_x(inc.get("triggered_at"), t0, duration_sec)))
-        inc_id = inc.get("id", "")
-        # Pick the first y level that has no horizontal conflict with placed labels
-        text_y = _INC_TEXT_Y[-1]
-        for ty in _INC_TEXT_Y:
-            if not any(abs(px - x) < _INC_TEXT_MIN_X and py == ty for px, py in _inc_placed):
-                text_y = ty
-                break
-        _inc_placed.append((x, text_y))
-        svg_parts.append(
-            f'<g transform="translate({x:.1f},30) rotate(45)" '
-            f'data-popover="{_e(inc_id)}" data-jump-incident="{_e(inc_id)}" style="cursor:pointer">'
-            f'<rect x="-7" y="-1.3" width="14" height="2.6" fill="#b91c1c"/>'
-            f'<rect x="-1.3" y="-7" width="2.6" height="14" fill="#b91c1c"/>'
-            f"</g>"
-        )
-        # Flip text anchor near the right edge so label stays within SVG bounds.
-        # "incident-009" is ~70px wide at font-size 11; flip when x+8+70 > 1200.
-        if x > 1120:
-            txt_x, anchor = x - 8, "end"
+        if count == 1 and group[0][2]:
+            svg_parts.append(
+                f'<path d="M {x - 5:.1f} 21 L {x + 5:.1f} 31 M {x + 5:.1f} 21 L {x - 5:.1f} 31" '
+                f'stroke="{color}" stroke-width="2"/>'
+            )
         else:
-            txt_x, anchor = x + 8, "start"
-        svg_parts.append(
-            f'<text x="{txt_x:.1f}" y="{text_y}" text-anchor="{anchor}" '
-            f'font-family="-apple-system,sans-serif" '
-            f'font-size="11" font-weight="600" fill="#b91c1c" style="pointer-events:none">{_e(inc_id)}</text>'
-        )
-
-    # bookmark lines
-    for bm in bookmarks:
-        x = _rail_x(bm.get("timestamp"), t0, duration_sec)
-        label = bm.get("label", "")
-        svg_parts.append(
-            f'<line x1="{x:.1f}" y1="10" x2="{x:.1f}" y2="64" stroke="#1d4ed8" stroke-width="1.5"/>'
-        )
-        svg_parts.append(
-            f'<text x="{x + 4:.1f}" y="18" font-family="-apple-system,sans-serif" '
-            f'font-size="11" font-weight="600" fill="#1d4ed8">{_e(label)}</text>'
-        )
-
+            svg_parts.append(f'<circle cx="{x:.1f}" cy="26" r="{radius}" fill="{color}"/>')
+        if count > 1:
+            svg_parts.append(
+                f'<text x="{x:.1f}" y="30" text-anchor="middle" '
+                f'font-size="11" font-weight="600" fill="white">{count}</text>'
+            )
+        svg_parts.append("</g>")
     svg_inner = "\n        ".join(svg_parts)
+    event_sections = []
+    for kind, title_zh, title_en, hint_zh, hint_en in (
+        ("incident", "告警事件", "Alert events", "点击查看现场", "Click to view evidence"),
+        ("process", "进程事件", "Process events", "仅展示 · 不可点击", "Read-only · not clickable"),
+        ("bookmark", "书签", "Bookmarks", "仅展示", "Read-only"),
+    ):
+        rows = event_rows[kind]
+        if kind == "bookmark" and not rows:
+            continue
+        content = (
+            f'<div class="timeline-events">{"".join(rows)}</div>' if rows else
+            f'<div class="timeline-empty">{_zh_en("暂无事件", "No events")}</div>'
+        )
+        heading_id = f"timeline-{kind}-heading"
+        event_sections.append(
+            f'<div class="timeline-group" id="timeline-{kind}-events" role="group" aria-labelledby="{heading_id}">'
+            f'<div class="timeline-group-head"><h3 id="{heading_id}">'
+            f'{_zh_en(title_zh, title_en)} · {len(rows)}</h3>'
+            f'<span class="hint">{_zh_en(hint_zh, hint_en)}</span></div>{content}</div>'
+        )
+    event_list = "".join(event_sections)
 
     # Axis labels: 11 evenly spaced timestamps
     axis_labels = []
@@ -1272,6 +1311,8 @@ def _build_timeline(result: dict) -> str:
       <div class="rail-axis">
         {axis_str}
       </div>
+      <div class="rail-note">{_zh_en("时间位置保持真实比例；密集事件以数量合并，逐条事件如下（点击告警查看现场）。", "True time scale; dense events are counted together. Individual events below — click an alert for evidence.")}</div>
+      {event_list}
     </div>
     </div>
   </section>"""
@@ -1287,11 +1328,16 @@ def _build_process_tables(result: dict) -> str:
     mem_thr = cfg.get("mem_threshold_pss_mb")
     io_thr = cfg.get("io_threshold_mb_s")
     io_interval = cfg.get("io_interval_sec", 1)
+    cpu_interval = cfg.get("cpu_interval_sec", 1)
+    mem_interval = cfg.get("mem_interval_sec", 5)
     cores = run.get("device", {}).get("cpu_cores", "?")
     core_capacity = int(cores) * 100 if str(cores).isdigit() else "N×100"
 
     proc_count = len(processes)
     dur_str = _fmt_hms(duration_sec)
+
+    def cell_class(value, threshold):
+        return "r v-red" if threshold is not None and value > threshold else "r"
 
     # Meta table rows
     meta_rows = []
@@ -1321,11 +1367,11 @@ def _build_process_tables(result: dict) -> str:
             )
         if mem_al > 0:
             alert_chips.append(
-                f'<span class="chip orange cnt-link" data-filter-type="mem_threshold" data-filter-proc="{_e(name)}">mem {mem_al}</span>'
+                f'<span class="chip red cnt-link" data-filter-type="mem_threshold" data-filter-proc="{_e(name)}">mem {mem_al}</span>'
             )
         if io_al > 0:
             alert_chips.append(
-                f'<span class="chip io cnt-link" data-filter-type="io_threshold" data-filter-proc="{_e(name)}">I/O {io_al}</span>'
+                f'<span class="chip red cnt-link" data-filter-type="io_threshold" data-filter-proc="{_e(name)}">I/O {io_al}</span>'
             )
         alert_html = " ".join(alert_chips) if alert_chips else _chip("0", "gray")
         restart_html = _chip(str(restarts), restart_cls) if restarts > 0 else str(restarts)
@@ -1354,10 +1400,10 @@ def _build_process_tables(result: dict) -> str:
         cpu_rows.append(f"""\
             <tr>
               <td class="mono">{_e(name)}</td>
-              <td class="r">{s.get("mean", 0):.1f} %</td>
-              <td class="r">{s.get("p50", 0):.1f} %</td>
-              <td class="r">{s.get("p90", 0):.1f} %</td>
-              <td class="r">{s.get("p95", 0):.1f} %</td>
+              <td class="{cell_class(s.get('mean', 0), cpu_thr)}">{s.get("mean", 0):.1f} %</td>
+              <td class="{cell_class(s.get('p50', 0), cpu_thr)}">{s.get("p50", 0):.1f} %</td>
+              <td class="{cell_class(s.get('p90', 0), cpu_thr)}">{s.get("p90", 0):.1f} %</td>
+              <td class="{cell_class(s.get('p95', 0), cpu_thr)}">{s.get("p95", 0):.1f} %</td>
               <td class="r {mx_cls}">{mx:.1f} %</td>
               <td class="r">{s.get("samples", 0)}</td>
             </tr>""")
@@ -1377,10 +1423,10 @@ def _build_process_tables(result: dict) -> str:
         mem_rows.append(f"""\
             <tr>
               <td class="mono">{_e(name)}</td>
-              <td class="r">{s.get("mean", 0):.1f}</td>
-              <td class="r">{s.get("p50", 0):.1f}</td>
-              <td class="r">{s.get("p90", 0):.1f}</td>
-              <td class="r">{s.get("p95", 0):.1f}</td>
+              <td class="{cell_class(s.get('mean', 0), mem_thr)}">{s.get("mean", 0):.1f}</td>
+              <td class="{cell_class(s.get('p50', 0), mem_thr)}">{s.get("p50", 0):.1f}</td>
+              <td class="{cell_class(s.get('p90', 0), mem_thr)}">{s.get("p90", 0):.1f}</td>
+              <td class="{cell_class(s.get('p95', 0), mem_thr)}">{s.get("p95", 0):.1f}</td>
               <td class="r {mx_cls}">{mx:.1f}</td>
               <td class="r">{s.get("samples", 0)}</td>
             </tr>""")
@@ -1409,15 +1455,15 @@ def _build_process_tables(result: dict) -> str:
               <td class="mono">{_e(name)}</td>
               <td class="r">{read_s.get("p95", 0):.2f}</td>
               <td class="r">{write_s.get("p95", 0):.2f}</td>
-              <td class="r">{total_s.get("mean", 0):.2f}</td>
-              <td class="r">{total_s.get("p95", 0):.2f}</td>
+              <td class="{cell_class(total_s.get('mean', 0), io_thr)}">{total_s.get("mean", 0):.2f}</td>
+              <td class="{cell_class(total_s.get('p95', 0), io_thr)}">{total_s.get("p95", 0):.2f}</td>
               <td class="r {mx_cls}">{mx:.2f}</td>
               <td class="r">{total_s.get("samples", 0)} / {io_failures}</td>
             </tr>""")
 
-    cpu_thr_label = f"{cpu_thr:.0f} %" if cpu_thr is not None else "—"
-    mem_thr_label = f"{mem_thr:.0f} MB" if mem_thr is not None else "—"
-    io_thr_label = f"{io_thr:.1f} MB/s" if io_thr is not None else "—"
+    cpu_thr_label = f"{cpu_thr:g} %" if cpu_thr is not None else "—"
+    mem_thr_label = f"{mem_thr:g} MB" if mem_thr is not None else "—"
+    io_thr_label = f"{io_thr:g} MB/s" if io_thr is not None else "—"
 
     return f"""\
   <section>
@@ -1451,7 +1497,7 @@ def _build_process_tables(result: dict) -> str:
 
     <div class="sub-title" style="margin: 28px 0 12px;">
       <span class="t">{_zh_en("CPU 统计", "CPU stats")}</span>
-      <span class="c">{_zh_en(f"单核归一化百分比 ({_e(cores)} 核满载 = {core_capacity} %) · 阈值 {_e(cpu_thr_label)}", f"single-core normalised % · threshold {_e(cpu_thr_label)}")}</span>
+      <span class="c">{_zh_en(f"单核归一化百分比 ({_e(cores)} 核满载 = {core_capacity} %) · 采样间隔 {_e(cpu_interval)} s · 阈值 {_e(cpu_thr_label)}", f"single-core normalised % · sample interval {_e(cpu_interval)} s · threshold {_e(cpu_thr_label)}")}</span>
     </div>
     <div class="table-wrap">
       <div class="table-scroll">
@@ -1459,9 +1505,9 @@ def _build_process_tables(result: dict) -> str:
           <thead><tr>
             <th>{_zh_en("进程", "Process")}</th>
             <th class="r">{_zh_en("均值", "Mean")}</th>
-            <th class="r">p50</th>
-            <th class="r">p90</th>
-            <th class="r">p95</th>
+            <th class="r">p50 <span class="help" role="button" data-popover="help-p50" tabindex="0" aria-label="What is P50?">?</span></th>
+            <th class="r">p90 <span class="help" role="button" data-popover="help-p90" tabindex="0" aria-label="What is P90?">?</span></th>
+            <th class="r">p95 <span class="help" role="button" data-popover="help-p95" tabindex="0" aria-label="What is P95?">?</span></th>
             <th class="r">{_zh_en("最大", "Max")}</th>
             <th class="r">{_zh_en("样本数", "N")}</th>
           </tr></thead>
@@ -1472,7 +1518,7 @@ def _build_process_tables(result: dict) -> str:
 
     <div class="sub-title" style="margin: 28px 0 12px;">
       <span class="t">{_zh_en("内存统计", "Memory stats")}</span>
-      <span class="c">{_zh_en(f"PSS · 单位 MB · 阈值 {_e(mem_thr_label)}", f"PSS · unit MB · threshold {_e(mem_thr_label)}")}</span>
+      <span class="c">{_zh_en(f"PSS · 单位 MB · 采样间隔 {_e(mem_interval)} s · 阈值 {_e(mem_thr_label)}", f"PSS · unit MB · sample interval {_e(mem_interval)} s · threshold {_e(mem_thr_label)}")}</span>
     </div>
     <div class="table-wrap">
       <div class="table-scroll">
@@ -1480,9 +1526,9 @@ def _build_process_tables(result: dict) -> str:
           <thead><tr>
             <th>{_zh_en("进程", "Process")}</th>
             <th class="r">{_zh_en("均值", "Mean")}</th>
-            <th class="r">p50</th>
-            <th class="r">p90</th>
-            <th class="r">p95</th>
+            <th class="r">p50 <span class="help" role="button" data-popover="help-p50" tabindex="0" aria-label="What is P50?">?</span></th>
+            <th class="r">p90 <span class="help" role="button" data-popover="help-p90" tabindex="0" aria-label="What is P90?">?</span></th>
+            <th class="r">p95 <span class="help" role="button" data-popover="help-p95" tabindex="0" aria-label="What is P95?">?</span></th>
             <th class="r">{_zh_en("最大", "Max")}</th>
             <th class="r">{_zh_en("样本数", "N")}</th>
           </tr></thead>
@@ -1554,8 +1600,7 @@ def _build_charts(result: dict, output_dir: Path) -> str:
                     mode="lines",
                     name=name,
                     line=dict(color=colors.get(name, "#1d4ed8"), width=1.5),
-                    legendgroup="cpu",
-                    legendgrouptitle_text="CPU",
+                    legendgroup=name,
                 ),
                 row=1,
                 col=1,
@@ -1584,8 +1629,7 @@ def _build_charts(result: dict, output_dir: Path) -> str:
                     mode="lines",
                     name=name,
                     line=dict(color=colors.get(name, "#1d4ed8"), width=1.5),
-                    legendgroup="mem",
-                    legendgrouptitle_text="Memory",
+                    legendgroup=name,
                     showlegend=False,
                 ),
                 row=2,
@@ -1626,9 +1670,8 @@ def _build_charts(result: dict, output_dir: Path) -> str:
                         mode="lines",
                         name=f"{name} · {label}",
                         line=dict(color=color, width=width, dash=dash),
-                        legendgroup=f"io-{name}",
-                        legendgrouptitle_text="Storage I/O",
-                        showlegend=True,
+                        legendgroup=name,
+                        showlegend=False,
                     ),
                     row=3,
                     col=1,
@@ -1663,6 +1706,7 @@ def _build_charts(result: dict, output_dir: Path) -> str:
                 ),
                 name=inc_id,
                 customdata=[inc_id],
+                legendgroup=inc.get("process", ""),
                 showlegend=False,
                 hovertemplate=f"{inc_id}<extra></extra>",
             ),
@@ -1697,8 +1741,8 @@ def _build_charts(result: dict, output_dir: Path) -> str:
         height=780,
         hovermode="x unified",
         hoverlabel=dict(namelength=-1),
-        legend=dict(orientation="h", y=-0.04),
-        margin=dict(l=10, r=10, t=40, b=10),
+        showlegend=False,
+        margin=dict(l=50, r=25, t=45, b=55),
         paper_bgcolor="white",
         plot_bgcolor="white",
         font=dict(family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"),
@@ -1709,6 +1753,11 @@ def _build_charts(result: dict, output_dir: Path) -> str:
     fig.update_xaxes(gridcolor="#e5e7eb")
 
     plotly_div = fig.to_html(full_html=False, include_plotlyjs=False, div_id="perf-chart")
+    process_keys = "".join(
+        f'<button type="button" class="chart-process" data-chart-process="{_e(name)}" '
+        f'aria-pressed="true"><span class="line-key" style="color:{colors[name]}"></span>{_e(name)}</button>'
+        for name in proc_names
+    )
 
     return f"""\
   <section>
@@ -1721,20 +1770,73 @@ def _build_charts(result: dict, output_dir: Path) -> str:
       <div class="chart-plotly">
         {plotly_div}
       </div>
+      <div class="chart-key">
+        <div class="chart-key-group">
+          <div class="chart-key-title">{_zh_en("进程 · 点击显示/隐藏三个子图中的同一进程", "Processes · toggle a process across all three plots")}</div>
+          <div class="chart-key-items">{process_keys}</div>
+        </div>
+        <div class="chart-key-group">
+          <div class="chart-key-title">{_zh_en("存储 I/O · 线型", "Storage I/O · line styles")}</div>
+          <div class="chart-key-items">
+            <span><span class="line-key"></span>{_zh_en("总吞吐", "Total")}</span>
+            <span><span class="line-key read"></span>{_zh_en("读取", "Read")}</span>
+            <span><span class="line-key write"></span>{_zh_en("写入", "Write")}</span>
+          </div>
+        </div>
+      </div>
     </div>
   </section>
   <script>
     (function () {{
       var el = document.getElementById('perf-chart');
-      if (!el) return;
+      if (!el || typeof el.on !== 'function') return;
       el.on('plotly_click', function (data) {{
         var pt = data && data.points && data.points[0];
         if (!pt) return;
         var id = pt.customdata;
         if (id && typeof window.jumpToIncident === 'function') window.jumpToIncident(id);
       }});
+      document.querySelectorAll('[data-chart-process]').forEach(function (button) {{
+        button.addEventListener('click', function () {{
+          var name = button.getAttribute('data-chart-process');
+          var indices = [];
+          (el.data || []).forEach(function (trace, i) {{
+            if (trace.legendgroup === name) indices.push(i);
+          }});
+          var visible = button.getAttribute('aria-pressed') !== 'true';
+          if (indices.length && typeof Plotly !== 'undefined') {{
+            Plotly.restyle(el, {{visible: visible}}, indices);
+            button.setAttribute('aria-pressed', visible ? 'true' : 'false');
+          }}
+        }});
+      }});
     }})();
   </script>"""
+
+
+def _logcat_file_html(evidence: dict) -> str:
+    filename = evidence.get("logcat_file")
+    status = evidence.get("logcat_status", "not_captured")
+    if filename:
+        note = ""
+        if status == "empty":
+            note = _zh_en("缓冲区中无该 PID 的日志", "No buffered logs for this PID")
+        if evidence.get("logcat_truncated"):
+            note += _zh_en(" · 已按大小截断", " · size-limited snapshot")
+        return (
+            f'<div class="file-line"><span class="k">logcat</span>'
+            f'<a href="incidents/{_e(filename)}" target="_blank">incidents/{_e(filename)}</a>'
+            f'<span class="file-badge txt">log</span><span>{note}</span></div>'
+        )
+    message = (
+        _zh_en("日志采集失败", "Log capture failed")
+        if status == "failed" else
+        _zh_en("此报告未采集现场日志（新测试将自动采集）", "No incident log captured for this report; new runs capture logs automatically")
+    )
+    error = evidence.get("logcat_error")
+    if error:
+        message += f" · {_e(error)}"
+    return f'<div class="file-line warn"><span class="k">logcat</span><span>{message}</span></div>'
 
 
 def _build_incident_detail_cpu(inc: dict) -> str:
@@ -1809,7 +1911,7 @@ def _build_incident_detail_cpu(inc: dict) -> str:
             f'<div class="file-line warn"><span class="k">{_zh_en("现场文件", "Evidence")}</span>'
             f"<span>{_zh_en('未抓取现场文件', 'No evidence files captured')}</span></div>"
         )
-    files_html = "\n".join(files_parts)
+    files_html = "\n".join(files_parts) + _logcat_file_html(inc.get("evidence", {}))
 
     return f"""\
       <div class="detail" data-incident-detail="{_e(inc_id)}" hidden>
@@ -1928,7 +2030,7 @@ def _build_incident_detail_mem(inc: dict) -> str:
             f'<div class="file-line warn"><span class="k">{_zh_en("现场文件", "Evidence")}</span>'
             f"<span>{_zh_en('未抓取现场文件', 'No evidence files captured')}</span></div>"
         )
-    files_html = "\n".join(files_parts)
+    files_html = "\n".join(files_parts) + _logcat_file_html(inc.get("evidence", {}))
 
     cats_section = ""
     if categories:
@@ -2049,6 +2151,7 @@ def _build_incident_detail_io(inc: dict) -> str:
         <div class="table-wrap"><table class="tbl"><tbody>{target_rows or '<tr><td>—</td></tr>'}</tbody></table></div>
         <div class="sub-title" style="margin-top:24px;"><span class="t">{_zh_en("现场文件", "Evidence files")}</span></div>
         {''.join(files)}
+        {_logcat_file_html(evidence)}
       </div>"""
 
 
@@ -2426,6 +2529,14 @@ def _build_popovers(result: dict) -> str:
 
     return f"""\
 <div id="popovers" hidden>
+  <template data-popover-id="help-p50">
+    <div class="pop-title">{_zh_en("什么是 P50？", "What is P50?")}</div>
+    <div class="pop-body">{_zh_en("P50 是第 50 百分位数，也叫中位数。将采样值从小到大排序，约一半样本不超过此值。例如 CPU 的 P50 为 10%，表示约 50% 的样本 CPU 使用率不高于 10%，不代表平均值。", "P50 is the 50th percentile (median). Roughly half of the samples are at or below this value. CPU P50 = 10% means about 50% of samples use no more than 10% CPU; it is not the mean.")}</div>
+  </template>
+  <template data-popover-id="help-p90">
+    <div class="pop-title">{_zh_en("什么是 P90？", "What is P90?")}</div>
+    <div class="pop-body">{_zh_en("P90 是第 90 百分位数：约 90% 的采样值不超过它，约 10% 更高。它描述样本分布，而不是峰值或平均值。", "P90 is the 90th percentile: about 90% of samples are at or below it and about 10% are higher. It is neither the peak nor the mean.")}</div>
+  </template>
   <template data-popover-id="help-p95">
     <div class="pop-title">{_zh_en("什么是 p95？", "What is p95?")}</div>
     <div class="pop-body">

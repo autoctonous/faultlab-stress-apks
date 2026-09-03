@@ -1,9 +1,10 @@
 """Thread-level CPU dumper triggered when a CPU threshold fires.
 
-Writes 3 files into `incidents_dir`:
+Writes evidence files into `incidents_dir`:
   - cpu_<ts>_<process>_pid<pid>.txt          — raw `top -H` output (human)
   - cpu_<ts>_<process>_pid<pid>.task_stat.txt — raw /proc task snapshot (offline)
   - cpu_<ts>_<process>_pid<pid>.json         — incident metadata + Top-N threads (AI/machine)
+  - cpu_<ts>_<process>_pid<pid>.log          — bounded PID-scoped logcat (best effort)
 
 The .json is the single artifact a Step 6/7 reporter or AI needs to read to
 explain what the alert was and which threads were most active.
@@ -13,7 +14,6 @@ from __future__ import annotations
 
 import json
 import logging
-from dataclasses import asdict
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -21,6 +21,7 @@ from ..adb import Adb, AdbError
 from ..alerting import AlertEvent
 from ..discovery import Process
 from ..utils import safe_filename, safe_ts, utc_now_iso
+from .logcat import capture as capture_logcat
 
 log = logging.getLogger(__name__)
 
@@ -131,7 +132,7 @@ def run(
     top_delay_sec: int = DEFAULT_TOP_DELAY_SEC,
     top_n: int = DEFAULT_TOP_N_THREADS,
 ) -> Optional[Dict]:
-    """Capture thread CPU evidence; write three files; return metadata dict."""
+    """Capture thread CPU and logcat evidence; return metadata dict."""
     incidents_dir.mkdir(parents=True, exist_ok=True)
     triggered_iso = utc_now_iso()
     ts_safe = safe_ts(triggered_iso)
@@ -142,6 +143,7 @@ def run(
     raw_path = incidents_dir / f"{base_name}.txt"
     task_stat_path = incidents_dir / f"{base_name}.task_stat.txt"
     parsed_path = incidents_dir / f"{base_name}.json"
+    logcat_evidence = capture_logcat(adb, process.pid, incidents_dir / f"{base_name}.log")
 
     top_cmd = f"top -H -p {process.pid} -b -n {top_samples} -d {top_delay_sec}"
     top_timeout = top_samples * (top_delay_sec + 2) + 5
@@ -183,6 +185,7 @@ def run(
             "peak": alert.peak,
         },
         "evidence": {
+            **logcat_evidence,
             "raw_file": raw_path.name,
             "task_stat_file": task_stat_path.name if task_stat_path.exists() else None,
             "top_threads": threads[:top_n],

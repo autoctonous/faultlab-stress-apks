@@ -12,6 +12,7 @@ from ..alerting import AlertEvent
 from ..collectors.storage_io import parse_proc_io
 from ..discovery import Process
 from ..utils import safe_filename, safe_ts, utc_now_iso
+from .logcat import capture as capture_logcat
 
 log = logging.getLogger(__name__)
 
@@ -40,6 +41,7 @@ def run(
     )
     raw_path = incidents_dir / f"{base_name}.txt"
     incident_path = incidents_dir / f"{base_name}.json"
+    logcat_evidence = capture_logcat(adb, process.pid, incidents_dir / f"{base_name}.log")
 
     io_text = ""
     fd_text = ""
@@ -129,6 +131,7 @@ def run(
             "peak": alert.peak,
         },
         "evidence": {
+            **logcat_evidence,
             "raw_file": raw_path.name,
             "capture_source": capture_source,
             "capture_error": capture_error,

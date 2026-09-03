@@ -20,7 +20,6 @@ from __future__ import annotations
 import json
 import logging
 import time
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, Optional
 
@@ -29,6 +28,7 @@ from ..alerting import AlertEvent
 from ..collectors.memory import parse_meminfo
 from ..discovery import Process
 from ..utils import safe_filename, safe_ts, utc_now_iso
+from .logcat import capture as capture_logcat
 
 log = logging.getLogger(__name__)
 
@@ -127,6 +127,7 @@ def run(
     meminfo_json = incidents_dir / f"{base_name}.meminfo.json"
     incident_json = incidents_dir / f"{base_name}.json"
     hprof_local = incidents_dir / f"{base_name}.hprof"
+    logcat_evidence = capture_logcat(adb, process.pid, incidents_dir / f"{base_name}.log")
 
     meminfo_parsed = _capture_meminfo_detailed(adb, process.pid, meminfo_txt, meminfo_json)
     top_categories = meminfo_parsed["top_categories"] if meminfo_parsed else []
@@ -202,6 +203,7 @@ def run(
             "peak": alert.peak,
         },
         "evidence": {
+            **logcat_evidence,
             "heap_status": heap_status,
             "fallback_reason": fallback_reason,
             "hprof_file": hprof_local.name if heap_status == "ok" else None,
