@@ -422,7 +422,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="stability_auto_test",
         description="Generic Android APK stability auto-test "
-        "(Java/Native crash + ANR + process death, AI-friendly reports).",
+        "(Java/Native crash + ANR + other abnormal terminations, AI-friendly reports).",
     )
     p.add_argument(
         "--package", default=None, help="Target package (required unless set in --config)"

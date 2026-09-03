@@ -50,8 +50,10 @@ Java_com_example_faultlab_NativeLib_trigger(
         abort();
     } else if (strcmp(fault, "NATIVE_STACK_OVERFLOW") == 0) {
         deep_recursion(1 << 24);
-    } else if (strcmp(fault, "NATIVE_SELFKILL") == 0) {
-        // Self SIGKILL: produces REASON_SIGNALED, never a crash/LMK.
+    } else if (strcmp(fault, "OTHER_SIGNALED_EXIT") == 0 ||
+               strcmp(fault, "NATIVE_SELFKILL") == 0) {
+        // Self SIGKILL: produces REASON_SIGNALED without a Java/native crash
+        // signature. NATIVE_SELFKILL remains as a backwards-compatible alias.
         kill(getpid(), SIGKILL);
     } else if (strcmp(fault, "NATIVE_HEAP_LEAK") == 0) {
         for (int i = 0; i < 40; ++i) {

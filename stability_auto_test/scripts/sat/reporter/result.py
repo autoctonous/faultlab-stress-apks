@@ -32,7 +32,7 @@ from ..policy import evaluate_policy, policy_from_dict
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = "1.17"
+SCHEMA_VERSION = "1.18"
 REPORT_FILENAME = "report.json"
 
 
@@ -187,8 +187,9 @@ def _normalize_reportable_issue(incident: Dict) -> Optional[Dict]:
     if evidence.get("source") != "exit_info":
         return normalized
     # A generic ExitInfo "crashed" record does not prove Java/native root
-    # cause. Keep confirmed ANRs and crash records that have a signature.
-    if incident.get("type") == "anr":
+    # cause. Keep confirmed ANRs, explicitly classified abnormal terminations,
+    # and crash records that have a signature.
+    if incident.get("type") in ("anr", "other"):
         return normalized
     if not (
         evidence.get("exception_class")
@@ -408,8 +409,9 @@ def build(
             sources.append("dropbox")
         if sources:
             evidence["supporting_sources"] = sources
-    # ExitInfo is useful internally for strengthening crash/ANR evidence, but
-    # process exit records are intentionally not exposed as a report statistic.
+    # ExitInfo strengthens crash/ANR evidence. Framework-classified abnormal
+    # terminations have already become ``other`` incidents in the pool;
+    # normal and unknown process exits remain outside issue statistics.
     correlate_exit_info(incidents, list(exit_info or []))
     correlate_resource_risk(incidents, list(resource_risk or []))
     issue_groups = group_incidents(incidents)
@@ -418,10 +420,16 @@ def build(
         event_type = group.get("type")
         if event_type in by_type:
             by_type[event_type] += int(group.get("occurrence_count", 0))
+    correlated_termination_count = sum(
+        1
+        for incident in incidents
+        if incident.get("type") in ("java_crash", "native_crash", "anr")
+        and (incident.get("evidence") or {}).get("exit_info_correlated") is True
+    )
     incident_summary = {
         "record_count": sum(by_type.values()),
         "root_problem_count": len(issue_groups),
-        "correlated_termination_count": 0,
+        "correlated_termination_count": correlated_termination_count,
         "by_type": by_type,
     }
     recovery_warnings = recovery_warnings + incident_warnings

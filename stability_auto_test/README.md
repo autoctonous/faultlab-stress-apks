@@ -1,7 +1,7 @@
 # stability_auto_test
 
 可信的 Android 稳定性黑盒诊断工具：给定包名后通过 ADB 监听 logcat（Java /
-Native Crash、ANR、进程异常退出），采集现场证据，输出可审计、可接入 CI 的
+Native Crash、ANR）并读取 ApplicationExitInfo（其他异常终止原因），采集现场证据，输出可审计、可接入 CI 的
 结构化报告。不修改 App、不要求 root（无 root 时自动降级并用 DropBox 证据），
 断网可用。
 
@@ -9,12 +9,14 @@ Native Crash、ANR、进程异常退出），采集现场证据，输出可审�
 
 - **事件不静默丢失**：每个事件先写入 `incident_journal.jsonl`，再执行证据
   采集；即使 dumper 失败，最终 `report.json` 仍保留占位 Incident 和失败计数。
-- **已确认故障不会被覆盖不足抹掉**：只要观测到 Java/Native Crash 或 ANR，
+- **已确认故障不会被覆盖不足抹掉**：只要观测到 Java/Native Crash、ANR 或其他异常终止，
   `verdict=unstable` 成立；覆盖不足只降低 `verdict_confidence=partial`，
   只有“没发现故障但观测不完整”才判 `inconclusive`（三层语义分离）。
 - **跨源融合**：logcat / DropBox / ApplicationExitInfo / 生命周期统一进入
   Observation→Fusion 层 —— 同一物理故障只计一次，全部来源可追溯
-  （`supporting_sources`）；logcat 断线期间的 Crash/ANR/LMK 由 ExitInfo 补回。
+  （`supporting_sources`）；logcat 断线期间的 Crash/ANR 由 ExitInfo 补回，
+  未关联到前三类事件的低内存、信号、初始化失败、依赖进程死亡和资源使用过量
+  终止归入“其他异常终止原因”。正常或原因不明的退出不计入稳定性故障。
 - **stop() 后产物冻结**：证据先写 staging，任务在 deadline 内成功才原子发布；
   迟到 worker 无法再写输出目录。
 - **报告单一权威**：`report.json` 是唯一事实来源，HTML / JUnit / 终端摘要均

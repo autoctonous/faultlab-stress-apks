@@ -564,27 +564,28 @@ def test_main_busy_anr(adb, fault_lab, sat_run):
     assert report["verdict"] == "unstable"
 
 
-# ── S2 L2 补充: external SIGKILL disambiguation (T-L2-018) ───────────────────
+# ── S2 L2 补充: other abnormal termination via SIGKILL (T-L2-018) ────────────
 
 
-def test_external_sigkill_not_lmk(adb, fault_lab, sat_run):
+def test_other_signaled_termination_detected(adb, fault_lab, sat_run):
     run = sat_run(duration_sec=40.0)
     run.start()
     run.wait_monitoring()
-    pid = adb.shell("pidof com.example.faultlab").stdout.strip().split()[0]
-    r = adb.run("shell", "kill", "-9", pid, timeout=15.0)
-    if r.returncode != 0:
-        # Shell cannot kill another app on this build (capability probe
-        # recorded in the test output): use the spec's fallback — the app
-        # kills itself with SIGKILL and the source is reported.
-        trigger_fault(adb, "NATIVE_SELFKILL", wait_begin=False)
+    # Fault Lab kills itself with SIGKILL. This yields ExitInfo SIGNALED but
+    # deliberately emits no Java/native crash signature or tombstone.
+    trigger_fault(adb, "OTHER_SIGNALED_EXIT", wait_begin=False)
     run.wait_exit(timeout=180.0)
     report = run.report()
-    # Process-only exits are internal correlation evidence, not report issues.
-    deaths = [i for i in _incidents(report) if i["type"] == "process_death"]
-    assert deaths == []
-    assert report.get("exit_info") == []
-    assert report["verdict"] in ("stable", "inconclusive")
+    others = [i for i in _incidents(report) if i["type"] == "other"]
+    assert len(others) == 1, report.get("verdict_reason")
+    evidence = others[0].get("evidence") or {}
+    assert evidence.get("termination_category") == "other_abnormal_termination"
+    assert evidence.get("termination_reason") == "signaled"
+    assert (evidence.get("termination") or {}).get("relationship") == "primary"
+    assert "java_crash" not in _types(report)
+    assert "native_crash" not in _types(report)
+    assert "anr" not in _types(report)
+    assert report["verdict"] == "unstable"
 
 
 # ── S2 L2: crash loop (T-L2-006) ────────────────────────────────────────────

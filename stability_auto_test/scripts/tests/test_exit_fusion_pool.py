@@ -13,6 +13,8 @@ import time
 from pathlib import Path
 from unittest.mock import MagicMock
 
+import pytest
+from sat.collectors.exit_info import OTHER_ABNORMAL_TERMINATION_REASONS
 from sat.detection import EVENT_JAVA_CRASH, StabilityEvent
 from sat.pool import (
     CollectorPool,
@@ -177,6 +179,81 @@ def test_logcat_and_exit_info_count_once(tmp_path: Path):
     sources = incident["evidence"].get("supporting_sources") or []
     assert "exit_info" in sources
     assert incident["evidence"].get("exit_info_reason") == "crashed"
+    assert incident["evidence"]["termination"] == {
+        "occurred": True,
+        "relationship": "correlated",
+        "reason": "crashed",
+        "subreason": "java.lang.RuntimeException",
+        "status": "5",
+        "description": "java.lang.RuntimeException: boom",
+        "source": "exit_info",
+    }
+
+
+@pytest.mark.parametrize("reason", sorted(OTHER_ABNORMAL_TERMINATION_REASONS))
+def test_exit_info_other_abnormal_termination_becomes_other_incident(
+    tmp_path: Path,
+    reason: str,
+):
+    reason_text = reason.upper()
+    exit_record = (
+        "Historical process exit information:\n"
+        "Package: com.example.app (u0a123)\n"
+        "  Process: com.example.app (pid 2345)\n"
+        "  Timestamp: 2026-08-13T10:00:05.000\n"
+        f"  Reason: {reason_text}\n"
+        "  Subreason: test-subreason\n"
+        "  Status: 9\n"
+        "  Description: deterministic abnormal termination\n"
+    )
+    adb = _FakeAdb(
+        {
+            "dumpsys activity exit-info": [EXIT_INFO_EMPTY, EXIT_INFO_EMPTY, exit_record],
+            "date +%s": "1786615200",
+        }
+    )
+    pool, ev_w, life_w = _pool(tmp_path, adb)
+    pool.start()
+    pool.stop(join_timeout=1.0)
+    ev_w.close()
+    life_w.close()
+
+    incidents = list((tmp_path / "incidents").glob("*.json"))
+    assert len(incidents) == 1
+    incident = json.loads(incidents[0].read_text())
+    evidence = incident["evidence"]
+    assert incident["type"] == "other"
+    assert incident["severity"] == "error"
+    assert evidence["termination_reason"] == reason
+    assert evidence["termination_category"] == "other_abnormal_termination"
+    assert evidence["termination"]["relationship"] == "primary"
+    assert evidence["termination"]["reason"] == reason
+    assert pool.event_counts()["other"] == 1
+
+
+def test_unknown_exit_info_reason_does_not_become_issue(tmp_path: Path):
+    unknown = (
+        "Historical process exit information:\n"
+        "Package: com.example.app (u0a123)\n"
+        "  Process: com.example.app (pid 2345)\n"
+        "  Timestamp: 2026-08-13T10:00:05.000\n"
+        "  Reason: FUTURE_ANDROID_REASON_42\n"
+    )
+    adb = _FakeAdb(
+        {
+            "dumpsys activity exit-info": [EXIT_INFO_EMPTY, EXIT_INFO_EMPTY, unknown],
+            "date +%s": "1786615200",
+        }
+    )
+    pool, ev_w, life_w = _pool(tmp_path, adb)
+    pool.start()
+    pool.stop(join_timeout=1.0)
+    ev_w.close()
+    life_w.close()
+
+    assert list((tmp_path / "incidents").glob("*.json")) == []
+    journal = tmp_path / "incident_journal.jsonl"
+    assert not journal.exists() or not journal.read_text().strip()
 
 
 def test_old_exit_info_records_filtered_by_run_start_epoch(tmp_path: Path):

@@ -36,6 +36,30 @@ def test_same_crash_from_multiple_sources_forms_one_occurrence():
     assert all(r["correlated_incident_id"] == "incident-001" for r in annotated)
     assert incidents[0]["evidence"]["exit_info_correlated"] is True
     assert incidents[0]["evidence"]["exit_info_reason"] == "crashed"
+    termination = incidents[0]["evidence"]["termination"]
+    assert termination["relationship"] == "correlated"
+    assert termination["source"] == "exit_info"
+
+
+def test_exit_info_primary_other_termination_is_not_self_correlated():
+    incident = _incident()
+    incident["type"] = "other"
+    incident["evidence"] = {
+        "termination_reason": "signaled",
+        "termination": {
+            "occurred": True,
+            "relationship": "primary",
+            "reason": "signaled",
+            "source": "exit_info",
+        },
+    }
+    records = [_exit_record(reason="signaled")]
+
+    annotated = correlate_exit_info([incident], records)
+
+    assert annotated[0]["correlated_incident_id"] == "incident-001"
+    assert incident["evidence"]["termination"]["relationship"] == "primary"
+    assert "exit_info_correlated" not in incident["evidence"]
 
 
 def test_normal_recycle_is_not_turned_into_incident():

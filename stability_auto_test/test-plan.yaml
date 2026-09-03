@@ -64,7 +64,7 @@ inventory:
       - no:cacheprovider
       - --ignore=tests/device
     parser: pytest_collect
-    expected_count: 447
+    expected_count: 464
     timeout_seconds: 120
 
   - id: device-pytest
@@ -412,7 +412,7 @@ suites:
   device-exit:
     kind: dynamic
     level: L2
-    description: Expected self-exit, force-stop, and external SIGKILL classification.
+    description: Expected exits and other abnormal termination classification.
     requires: [adb, device, fault_apk]
     commands:
       - cwd: stability_auto_test/scripts
@@ -423,7 +423,7 @@ suites:
           - -q
           - tests/device/test_stability_e2e.py::test_self_exit_expected_window
           - tests/device/test_stability_e2e.py::test_external_force_stop_is_expected
-          - tests/device/test_stability_e2e.py::test_external_sigkill_not_lmk
+          - tests/device/test_stability_e2e.py::test_other_signaled_termination_detected
           - --device
           - "{device}"
           - --fault-apk
@@ -642,7 +642,7 @@ features:
     suites: [host-detection, host-truth, faultlab-build, device-anr]
 
   process-exit:
-    description: ApplicationExitInfo, expected exits, correlation, and recovery.
+    description: ApplicationExitInfo, expected exits, other abnormal terminations, correlation, and recovery.
     paths:
       - stability_auto_test/scripts/sat/collectors/exit_info.py
       - stability_auto_test/scripts/sat/analyzers/exit_correlation.py
@@ -651,6 +651,25 @@ features:
       - stability_auto_test/scripts/tests/test_exit_correlation.py
       - stability_auto_test/scripts/tests/test_exit_fusion_pool.py
     suites: [host-detection, host-truth, faultlab-build, device-exit, device-fusion]
+
+  other-abnormal-termination:
+    description: ExitInfo-classified low-memory, signal, initialization, dependency, and excessive-resource terminations.
+    paths:
+      - stability_auto_test/scripts/sat/collectors/exit_info.py
+      - stability_auto_test/scripts/sat/analyzers/exit_correlation.py
+      - stability_auto_test/scripts/sat/pool.py
+      - stability_auto_test/scripts/sat/reporter/result.py
+      - stability_auto_test/scripts/sat/reporter/html.py
+      - stability_auto_test/scripts/schemas/report.schema.json
+      - stability_auto_test/scripts/tests/test_exit_correlation.py
+      - stability_auto_test/scripts/tests/test_exit_fusion_pool.py
+      - stability_auto_test/scripts/tests/test_reporter_result.py
+      - stability_auto_test/scripts/tests/test_reporter_html.py
+      - stability_auto_test/scripts/tests/device/test_stability_e2e.py
+      - test_apps/fault_lab/app/src/main/cpp/faultlab.cpp
+      - test_apps/fault_lab/app/src/main/java/com/example/faultlab/FaultRunner.kt
+      - test_apps/fault_lab/README.md
+    suites: [host-detection, host-truth, host-reporting-security, faultlab-build, device-exit]
 
   runtime:
     description: Collector orchestration, task lifecycle, backpressure, stop, and recovery.

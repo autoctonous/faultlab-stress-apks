@@ -157,6 +157,9 @@ def test_html_render_includes_all_sections(tmp_path: Path):
     assert 'data-card-type="other"' in text
     assert 'data-type="other"' in text
     assert 'id="other-help"' in text
+    assert "其他异常终止原因" in text
+    assert "Other abnormal terminations" in text
+    assert "其他</span><span class=\"en\">Other" not in text
     assert '"type": "other"' in text
     assert '"original_type": "watchdog_violation"' in text
     assert "Cluster confidence" in text
@@ -169,9 +172,25 @@ def test_html_render_includes_all_sections(tmp_path: Path):
     assert "HTML shows only package, device and output_dir" in text
     assert '"hidden_count": 0' in text
     assert ".guidance .action { display: block" in text
-    assert "bookmarkLaneEnds" in text
-    assert "item.lane * 0.10" in text
-    assert "Click any frame below to copy" in text
+    # Dense bookmarks must stay in their own bounded lane, not grow the SVG
+    # beyond the fixed-height container and cover incident details.
+    assert "bookmarkLaneEnds" not in text
+    assert "maxBookmarkLane" not in text
+    assert "meta: { kind: 'bookmark' }" in text
+    assert "height: 460" in text
+    assert "data-bookmark-index" in text
+    assert "聚合后问题" in text
+    assert "累计发生" in text
+    assert "聚类结果不等于已人工确认的根因" in text
+    assert "问题 / 发生次数" not in text
+    # Copy the complete displayed stack; individual rows remain selectable text.
+    assert "Click any frame below to copy" not in text
+    assert "Click to copy this stack frame" not in text
+    assert "复制全部栈帧" in text
+    assert "Copy all frames" in text
+    assert "copyText(top.map(String).join('\\n'))" in text
+    assert "class=\"stack-copy\" type=\"button\"" in text
+    assert "data-line=" not in text
     assert "document.execCommand('copy')" in text
     assert "copy-state" in text
     # Counters block + incident details rendered

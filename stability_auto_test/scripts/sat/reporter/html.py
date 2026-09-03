@@ -373,7 +373,8 @@ _CSS = r"""
   .sw.d-or    { background: var(--accent-2); width: 10px; height: 10px; border-radius: 999px; }
   .sw.d-gr    { background: var(--gray);     width: 10px; height: 10px; border-radius: 999px; }
 
-  #timeline-plot { width: 100%; height: 460px; }
+  #timeline-plot { width: 100%; min-width: 0; height: 460px; }
+  #bookmark-body { overflow-x: auto; }
 
   /* ===== TABLE ===== */
   .sub-title {
@@ -668,20 +669,19 @@ _CSS = r"""
     overflow-wrap: anywhere;
     word-break: break-word;
     min-width: 0;
-    cursor: pointer;
     padding: 1px 0;
     border-radius: 2px;
-    transition: background 0.1s ease;
   }
-  .frames .f-line:hover { background: rgba(255,255,255,0.06); }
-  .frames .f-line:focus-visible { outline: 1px solid #93c5fd; outline-offset: 2px; }
-  .frames .f-line.copied { background: rgba(21,128,61,0.25); }
-  .frames .f-line.copy-failed { background: rgba(185,28,28,0.28); }
   .frames .f-line .idx { color: #64748b; min-width: 28px; }
   .frames .f-line > span:last-child { min-width: 0; }
   .frames .f-line.biz { background: rgba(245,158,11,0.14); color: #fde68a; }
-  .frames .f-line.biz:hover { background: rgba(245,158,11,0.22); }
   .frames .f-empty { color: #94a3b8; font-style: italic; }
+  .stack-copy {
+    padding: 6px 10px; border: 1px solid var(--rule); border-radius: 4px;
+    background: var(--bg); color: var(--accent); font: inherit; cursor: pointer;
+  }
+  .stack-copy:hover { background: var(--bg-soft); }
+  .stack-copy:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .copy-state { display: inline-block; min-width: 72px; margin-left: 8px; font-weight: 600; }
   .copy-state.ok { color: var(--green); }
   .copy-state.fail { color: var(--red); }
@@ -872,6 +872,35 @@ _CSS = r"""
     padding: 1px 6px;
     color: var(--ink-3);
   }
+
+  @media (max-width: 760px) {
+    .page { padding: 64px 16px 48px; }
+    .doc-head { flex-direction: column; align-items: stretch; gap: 20px; }
+    .doc-head h1 { font-size: 24px; overflow-wrap: anywhere; }
+    .doc-head > div, .derived .d { min-width: 0; }
+    .ev-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .ev-card { padding: 16px; min-width: 0; overflow-wrap: anywhere; }
+    .ev-card .e-head { flex-wrap: wrap; }
+    .ev-card:nth-child(2n) { border-right: 0; }
+    .ev-card:nth-child(-n+2) { border-bottom: 1px solid var(--rule); }
+    .derived { padding: 16px; gap: 16px; }
+    .derived .d { flex-wrap: wrap; overflow-wrap: anywhere; }
+    .rail { padding: 16px 8px 12px; }
+    .rail-head { padding: 0 8px; }
+    .rail-head .legend { gap: 10px; }
+    .md { grid-template-columns: minmax(0, 1fr); }
+    .md .list { border-right: 0; border-bottom: 1px solid var(--rule); }
+    .md .list-scroll { max-height: 280px; }
+    .inc-item .row2 { overflow-wrap: anywhere; }
+    .detail { padding: 20px 16px; }
+    .stat-row { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+    .field { width: 100%; min-width: 0; }
+    .field select, .field input[type="search"] { min-width: 0; width: 100%; flex: 1; }
+    .files-tree .fr { grid-template-columns: minmax(0, 1fr) 24px; gap: 4px; }
+    .files-tree .name { overflow-wrap: anywhere; }
+    .files-tree .desc { grid-column: 1; grid-row: 2; }
+    .files-tree .open-icon { grid-column: 2; grid-row: 1; }
+  }
 """
 
 
@@ -936,8 +965,8 @@ _BODY_SKELETON = r"""
           <div class="e-sub" id="sub-anr"></div>
         </div>
         <div class="ev-card other" data-card-type="other">
-          <div class="e-head"><span class="dot"></span><span class="zh">其他</span><span class="en">Other</span>
-            <button class="help-tip" id="other-help" type="button" aria-label="其他类别说明">?</button>
+          <div class="e-head"><span class="dot"></span><span class="zh">其他异常终止原因</span><span class="en">Other abnormal terminations</span>
+            <button class="help-tip" id="other-help" type="button" aria-label="其他异常终止原因说明">?</button>
           </div>
           <div class="e-count" id="cnt-other">0</div>
           <div class="e-sub" id="sub-other"></div>
@@ -954,8 +983,8 @@ _BODY_SKELETON = r"""
       <h2><span class="zh">事件时间轴</span><span class="en">Event timeline</span></h2>
       <span class="num-tag">01</span>
       <span class="desc">
-        <span class="zh">每个标记代表一次问题发生 · 点击标记跳转到对应根问题</span>
-        <span class="en">each marker is one occurrence · click to open its root issue</span>
+        <span class="zh">异常标记点击查看聚合问题 · 蓝色书签悬停查看内容、点击查看详情</span>
+        <span class="en">Click an occurrence for its issue group · hover/click blue bookmarks for details</span>
       </span>
     </div>
     <div class="rail">
@@ -965,7 +994,7 @@ _BODY_SKELETON = r"""
           <span class="item"><span class="sw x-red"></span>Java crash</span>
           <span class="item"><span class="sw x-rd"></span>Native crash</span>
           <span class="item"><span class="sw x-or"></span>ANR</span>
-          <span class="item"><span class="sw x-gr"></span><span class="zh">其他</span><span class="en">Other</span></span>
+          <span class="item"><span class="sw x-gr"></span><span class="zh">其他异常终止原因</span><span class="en">Other abnormal terminations</span></span>
           <span class="item"><span class="sw l-b"></span><span class="zh">书签</span><span class="en">bookmark</span></span>
         </div>
       </div>
@@ -1003,7 +1032,7 @@ _BODY_SKELETON = r"""
           ANR&nbsp;<span class="cnt" data-cnt-for="anr">(0)</span>
         </button>
         <button class="filter-chip" type="button" data-type="other">
-          <span class="zh">其他</span><span class="en">Other</span>&nbsp;<span class="cnt" data-cnt-for="other">(0)</span>
+          <span class="zh">其他异常终止原因</span><span class="en">Other abnormal terminations</span>&nbsp;<span class="cnt" data-cnt-for="other">(0)</span>
         </button>
       </div>
       <div class="filter-row">
@@ -1129,7 +1158,7 @@ _JS = r"""
     java_crash:    { zh: 'Java crash',    en: 'Java crash',    color: '#b91c1c' },
     native_crash:  { zh: 'Native crash',  en: 'Native crash',  color: '#7f1d1d' },
     anr:           { zh: 'ANR',           en: 'ANR',           color: '#c2410c' },
-    other:         { zh: '其他',           en: 'Other',         color: '#4b5563' },
+    other:         { zh: '其他异常终止原因', en: 'Other abnormal terminations', color: '#4b5563' },
   };
   var TYPE_CLS = {
     java_crash: 'red', native_crash: 'red-deep', anr: 'orange', other: 'gray',
@@ -1170,6 +1199,23 @@ _JS = r"""
     });
   }
   function escapeAttr(s) { return escapeHtml(s); }
+
+  function otherTerminationReason(incident) {
+    var ev = (incident && incident.evidence) || {};
+    return ev.termination_reason || ev.exit_info_reason || ev.original_type || ev.reason || 'unknown';
+  }
+
+  function terminationReasonLabel(reason) {
+    var labels = {
+      low_memory:                { zh: '低内存终止',       en: 'low-memory kill' },
+      signaled:                  { zh: '信号终止',         en: 'signal termination' },
+      initialization_failure:    { zh: '初始化失败',       en: 'initialization failure' },
+      dependency_death:          { zh: '依赖进程死亡',     en: 'dependency death' },
+      excessive_resource_usage:  { zh: '资源使用过量终止', en: 'excessive resource usage' },
+    };
+    var label = labels[String(reason || '').toLowerCase()];
+    return label ? tr(label.zh, label.en) : String(reason || 'unknown');
+  }
 
   async function copyText(text) {
     if (!text) return false;
@@ -1348,25 +1394,25 @@ _JS = r"""
       cls = 'green';
       titleZh = '未检测到稳定性事件 · 整体健康';
       titleEn = 'No stability events detected · healthy run';
-      subZh = '跑测窗口内无 Java crash、Native crash、ANR 或其他稳定性问题';
-      subEn = 'No Java crash, Native crash, ANR or other stability issue within the window';
+      subZh = '跑测窗口内无 Java crash、Native crash、ANR 或其他异常终止';
+      subEn = 'No Java crash, Native crash, ANR or other abnormal termination within the window';
       iconSvg = '<circle cx="12" cy="12" r="10"/><polyline points="8,12.5 11,15.5 16,9.5"/>';
     } else if (totalCrashes > 0) {
       cls = 'red';
       var parts = [];
       if (totalCrashes > 0) parts.push(tr(totalCrashes + ' 次崩溃', totalCrashes + ' crashes'));
       if (totalAnr > 0)     parts.push(tr(totalAnr + ' 次 ANR', totalAnr + ' ANRs'));
-      if (totalOther > 0)   parts.push(tr(totalOther + ' 次其他问题', totalOther + ' other issues'));
+      if (totalOther > 0)   parts.push(tr(totalOther + ' 次其他异常终止', totalOther + ' other abnormal terminations'));
       titleZh = '测试期间发生 ' + parts.join('、').replace(/次/g, '次') + (parts.length === 0 ? '' : '');
       titleZh = (totalCrashes > 0 ? totalCrashes + ' 次崩溃' : '') +
                 (totalCrashes > 0 && totalAnr > 0 ? '，同时踩中 ' : '') +
                 (totalAnr > 0 ? totalAnr + ' 次 ANR' : '') +
-                (totalOther > 0 ? '，另有 ' + totalOther + ' 次其他问题' : '');
+                (totalOther > 0 ? '，另有 ' + totalOther + ' 次其他异常终止' : '');
       titleZh = '测试期间发生 ' + titleZh;
       titleEn = (totalCrashes > 0 ? totalCrashes + ' crashes' : '') +
                 (totalCrashes > 0 && totalAnr > 0 ? ' and ' : '') +
                 (totalAnr > 0 ? totalAnr + ' ANRs' : '') +
-                (totalOther > 0 ? ' and ' + totalOther + ' other issues' : '') + ' detected during the run';
+                (totalOther > 0 ? ' and ' + totalOther + ' other abnormal terminations' : '') + ' detected during the run';
       subZh = '⚠ "exit_code = 0" 仅表示跑测正常结束 · 测试结果并不健康，查看下方 Incidents 区定位首条事件';
       subEn = '⚠ "exit_code = 0" only means the run finished — the result is unhealthy. See Incidents below to locate the first event.';
       iconSvg = '<circle cx="12" cy="12" r="10"/><line x1="12" y1="7" x2="12" y2="13"/><circle cx="12" cy="16.5" r="1" fill="currentColor"/>';
@@ -1375,11 +1421,11 @@ _JS = r"""
       titleZh = '测试期间发生 ' +
         (totalAnr ? totalAnr + ' 次 ANR' : '') +
         (totalAnr && totalOther ? '、' : '') +
-        (totalOther ? totalOther + ' 次其他问题' : '');
+        (totalOther ? totalOther + ' 次其他异常终止' : '');
       titleEn =
         (totalAnr ? totalAnr + ' ANRs' : '') +
         (totalAnr && totalOther ? ' and ' : '') +
-        (totalOther ? totalOther + ' other issues' : '') +
+        (totalOther ? totalOther + ' other abnormal terminations' : '') +
         ' detected during the run';
       subZh  = '⚠ 查看下方问题详情定位根因';
       subEn  = '⚠ See the root-issue details below';
@@ -1448,25 +1494,25 @@ _JS = r"""
         var otherKinds = {};
         incidents.forEach(function (i) {
           if (i.type === 'other') {
-            var category = (i.evidence || {}).original_type || 'unknown';
+            var category = otherTerminationReason(i);
             otherKinds[category] = true;
           }
         });
         var ok = Object.keys(otherKinds).sort();
         sub = ok.length
           ? '<span class="zh">' + escapeHtml(ok.slice(0, 2).join(' · ')) + (ok.length > 2 ? ' 等' : '') + '</span><span class="en">' + escapeHtml(ok.slice(0, 2).join(' · ')) + (ok.length > 2 ? ' +' + (ok.length - 2) : '') + '</span>'
-          : '<span class="zh">暂无其他问题</span><span class="en">no other issues</span>';
+          : '<span class="zh">暂无其他异常终止</span><span class="en">no other abnormal termination</span>';
       }
       subEl.innerHTML = sub;
     });
     var otherCategories = incidents.filter(function (i) { return i.type === 'other'; }).map(function (i) {
-      return (i.evidence || {}).original_type || 'unknown';
+      return otherTerminationReason(i);
     }).filter(function (value, index, values) { return values.indexOf(value) === index; }).sort();
     var otherHelp = document.getElementById('other-help');
     var categoryZh = otherCategories.length ? '当前包含：' + otherCategories.join('、') : '当前报告暂无此类问题';
     var categoryEn = otherCategories.length ? 'Current categories: ' + otherCategories.join(', ') : 'This report has no issue in this category';
-    otherHelp.setAttribute('data-help-zh', '无法归入 Java crash、Native crash 或 ANR 的稳定性问题会进入“其他”。' + categoryZh + '。Process death 明确排除。');
-    otherHelp.setAttribute('data-help-en', 'Stability issues that are not Java crash, Native crash or ANR are placed in Other. ' + categoryEn + '. Process death is explicitly excluded.');
+    otherHelp.setAttribute('data-help-zh', 'ApplicationExitInfo 明确归类为低内存、信号、初始化失败、依赖进程死亡或资源使用过量，且未关联到 Java crash、Native crash 或 ANR 时，计入“其他异常终止原因”。' + categoryZh + '。正常及原因不明的进程退出不计入。');
+    otherHelp.setAttribute('data-help-en', 'ApplicationExitInfo failures classified as low memory, signal, initialization failure, dependency death, or excessive resource usage are counted here only when they do not correlate with a Java crash, native crash, or ANR. ' + categoryEn + '. Normal and unknown exits are excluded.');
   }
 
   // ============ DERIVED STRIP ============
@@ -1474,8 +1520,14 @@ _JS = r"""
     var strip = document.getElementById('derived-strip');
     var buffers = (configEff.logcat_buffers || ['main', 'system', 'events', 'crash']).join(' · ');
     strip.innerHTML =
-      '<span class="d"><span class="lbl"><span class="zh">问题 / 发生次数</span><span class="en">issues / occurrences</span></span>' +
-      '<span class="val">' + rootProblemCount + ' / ' + totalOccurrences + '</span></span>' +
+      '<span class="d"><span class="lbl"><span class="zh">聚合后问题</span><span class="en">Grouped issues</span></span>' +
+      '<span class="val"><span class="zh">' + rootProblemCount + ' 类</span><span class="en">' + rootProblemCount + ' groups</span> ' + helpTipMarkup(
+        '将同类型、关键原因与堆栈相似的异常归为一类。重复发生只增加发生次数，不增加类别；聚类结果不等于已人工确认的根因。',
+        'Occurrences with matching types, key causes and similar stacks are grouped together. Repeats increase occurrences, not groups. Grouping does not establish a manually verified root cause.',
+        '聚合问题数量说明'
+      ) + '</span></span>' +
+      '<span class="d"><span class="lbl"><span class="zh">累计发生</span><span class="en">Total occurrences</span></span>' +
+      '<span class="val"><span class="zh">' + totalOccurrences + ' 次</span><span class="en">' + totalOccurrences + ' occurrences</span></span></span>' +
       '<span class="d"><span class="lbl"><span class="zh">聚类方法</span><span class="en">clustering</span></span>' +
       '<span class="val">TraceSim · complete-link ' + helpTipMarkup(
         '先按问题类型和关键根因设置硬边界，再用位置和稀有度加权的堆栈相似度计算。complete-link 要求候选问题与组内每个问题都达到阈值，避免粗暴合并。',
@@ -1522,12 +1574,18 @@ _JS = r"""
       java_crash:    'Java crash',
       native_crash:  'Native crash',
       anr:           'ANR',
-      other:         tr('其他', 'Other'),
+      other:         tr('其他异常终止原因', 'Other abnormal terminations'),
       device:        tr('设备事件 · device',  'device'),
+      bookmark:      tr('书签', 'Bookmarks'),
     };
-    var YORDER_BOTTOM_TO_TOP = ['other', 'anr', 'native_crash', 'java_crash', 'device'];
+    var YORDER_BOTTOM_TO_TOP = ['other', 'anr', 'native_crash', 'java_crash', 'device', 'bookmark'];
 
-    function toIso(ts) { return String(ts).replace(' ', 'T'); }
+    function toIso(ts) {
+      if (!ts) return null;
+      var value = String(ts).replace(' ', 'T');
+      var ms = Date.parse(value + (/[zZ]|[+-]\d\d:\d\d$/.test(value) ? '' : 'Z'));
+      return isFinite(ms) ? new Date(ms).toISOString() : null;
+    }
 
     var t0 = run.started_at ? toIso(run.started_at) : null;
     var t1 = run.ended_at   ? toIso(run.ended_at)   : null;
@@ -1537,20 +1595,27 @@ _JS = r"""
     // interpret the bare ISO string as local time, shifting the computed axis range
     // by the UTC offset and pushing all markers outside the visible range.
     // (Plotly always treats bare timestamp strings as UTC.)
-    var t0ms = t0 ? new Date(t0 + 'Z').getTime() : 0;
-    var t1ms = t1 ? new Date(t1 + 'Z').getTime() : 0;
+    var t0ms = t0 ? new Date(t0).getTime() : 0;
+    var t1ms = t1 ? new Date(t1).getTime() : 0;
     var durMs = t1ms > t0ms ? t1ms - t0ms : 3600000;
     var timelineEl = document.getElementById('timeline-plot');
-    var estPlotWidthPx = Math.max(420, ((timelineEl && timelineEl.clientWidth) || 1168) - 174);
+    var narrow = timelineEl.clientWidth < 600;
+    var leftMargin = narrow ? 108 : 170;
+    yLabels.other = narrow
+      ? tr('其他异常<br>终止原因', 'Other abnormal<br>terminations')
+      : tr('其他异常终止原因', 'Other abnormal<br>terminations');
+    yLabels.device = tr('设备事件', 'Device events');
+    var estPlotWidthPx = Math.max(80, (timelineEl.clientWidth || 1168) - leftMargin - 24);
     var msPerPx = durMs / estPlotWidthPx;
     var padMs = Math.max(30000, durMs * 0.01);
     var t0Range = t0 ? new Date(t0ms - padMs).toISOString() : null;
     var t1Range = t1 ? new Date(t1ms + padMs).toISOString() : null;
 
-    // ── Numeric y-axis: each lane is an integer, lanes 0-2 = lifecycle, 3-6 = events ──
+    // Fixed lanes: dense bookmarks never expand the chart into the next section.
     var LANE_Y = {
       other: 0, anr: 1, native_crash: 2, java_crash: 3,
       device: 4,
+      bookmark: 5,
     };
 
     // jitterY: spread points that would visually overlap on the same lane
@@ -1588,7 +1653,9 @@ _JS = r"""
     ['java_crash', 'native_crash', 'anr', 'other'].forEach(function (type) {
       var xs = [], ids = [], targetIds = [], text = [];
       occurrences.filter(function (i) { return i.type === type; }).forEach(function (inc) {
-        xs.push(toIso(inc.triggered_at));
+        var ts = toIso(inc.triggered_at);
+        if (!ts) return;
+        xs.push(ts);
         // Plotly requires `ids` to be unique for object constancy. Repeated
         // occurrences intentionally share one representative, so keep the
         // occurrence id in `ids` and the click target in `customdata`.
@@ -1635,63 +1702,35 @@ _JS = r"""
       line: { color: '#d1d5db', width: 1, dash: 'dot' },
       layer: 'below',
     });
-    // Greedy interval packing puts labels whose screen-space boxes overlap on
-    // separate vertical lanes.  Labels stay attached to their exact x value,
-    // but adjacent/long bookmarks remain readable instead of covering each
-    // other.
-    var bookmarkLayout = bookmarks.map(function (b, index) {
+    // Keep every valid bookmark at its actual timestamp in one bounded lane.
+    // Details are available on hover and in the appendix, not stacked labels
+    // above the plotting area. Even hundreds of bookmarks retain this height.
+    var bookmarkXs = [], bookmarkTargets = [], bookmarkText = [];
+    bookmarks.forEach(function (b, index) {
       var ts = toIso(b.timestamp);
-      var bookmarkMs = new Date(ts + (/[zZ]|[+-]\d\d:\d\d$/.test(ts) ? '' : 'Z')).getTime();
-      var nearRight = isFinite(bookmarkMs) && durMs > 0 && (bookmarkMs - t0ms) / durMs > 0.72;
-      var ratio = isFinite(bookmarkMs)
-        ? (bookmarkMs - (t0ms - padMs)) / (durMs + 2 * padMs)
-        : 0;
-      ratio = Math.max(0, Math.min(1, ratio));
-      var xPx = ratio * estPlotWidthPx;
-      var labelWidth = Math.min(320, 34 + String(b.label || '').length * 7.2);
-      return {
-        index: index, bookmark: b, ts: ts, nearRight: nearRight,
-        left: nearRight ? xPx - labelWidth - 6 : xPx + 6,
-        right: nearRight ? xPx - 6 : xPx + labelWidth + 6,
-        lane: 0,
-      };
+      if (!ts) return;
+      bookmarkXs.push(ts);
+      bookmarkTargets.push(index);
+      bookmarkText.push('<b>' + escapeHtml(b.label || '') + '</b><br>' +
+        escapeHtml(b.timestamp) + '<br>' + escapeHtml(JSON.stringify(b.metadata || {})) +
+        '<br>' + tr('点击查看书签详情', 'Click for bookmark details'));
     });
-    var bookmarkLaneEnds = [];
-    bookmarkLayout.slice().sort(function (a, b) { return a.left - b.left; }).forEach(function (item) {
-      var lane = 0;
-      while (lane < bookmarkLaneEnds.length && item.left <= bookmarkLaneEnds[lane] + 8) lane++;
-      item.lane = lane;
-      bookmarkLaneEnds[lane] = item.right;
+    traces.push({
+      x: bookmarkXs, y: jitterY(bookmarkXs, LANE_Y.bookmark, evtClusterMs, 0.26),
+      customdata: bookmarkTargets, meta: { kind: 'bookmark' },
+      mode: 'markers', type: 'scatter', name: yLabels.bookmark, showlegend: false,
+      marker: { symbol: 'line-ns', size: 12, color: '#1d4ed8', line: { width: 2, color: '#1d4ed8' } },
+      text: bookmarkText, hovertemplate: '%{text}<extra></extra>',
     });
-    var maxBookmarkLane = bookmarkLayout.reduce(function (maxLane, item) {
-      return Math.max(maxLane, item.lane);
-    }, 0);
-
-    bookmarkLayout.forEach(function (item) {
-      var b = item.bookmark;
-      shapes.push({
-        type: 'line', xref: 'x', yref: 'paper',
-        x0: item.ts, x1: item.ts, y0: 0, y1: 1,
-        line: { color: '#1d4ed8', width: 1.5, dash: 'dash' },
-        layer: 'below',
-      });
-      annotations.push({
-        x: item.ts, xref: 'x', y: 1.04 + item.lane * 0.10, yref: 'paper',
-        text: '🔖 ' + b.label,
-        showarrow: false,
-        font: { size: 11, color: '#1d4ed8', family: 'SF Mono, Menlo, monospace' },
-        xanchor: item.nearRight ? 'right' : 'left',
-        xshift: item.nearRight ? -6 : 6,
-        bgcolor: 'rgba(255,255,255,0.95)',
-        bordercolor: '#1d4ed8',
-        borderwidth: 1,
-        borderpad: 3,
-      });
+    shapes.push({
+      type: 'line', xref: 'paper', yref: 'y',
+      x0: 0, x1: 1, y0: 4.5, y1: 4.5,
+      line: { color: '#d1d5db', width: 1, dash: 'dot' }, layer: 'below',
     });
 
     var layout = {
-      margin: { l: 150, r: 24, t: 32 + maxBookmarkLane * 28, b: 44 },
-      height: 420 + maxBookmarkLane * 28,
+      margin: { l: leftMargin, r: 24, t: 20, b: 44 },
+      height: 460,
       paper_bgcolor: '#ffffff',
       plot_bgcolor: '#ffffff',
       xaxis: {
@@ -1706,9 +1745,9 @@ _JS = r"""
       yaxis: {
         type: 'linear',
         tickmode: 'array',
-        tickvals: [0, 1, 2, 3, 4],
+        tickvals: [0, 1, 2, 3, 4, 5],
         ticktext: YORDER_BOTTOM_TO_TOP.map(function (k) { return yLabels[k]; }),
-        range: [-0.6, 4.6],
+        range: [-0.6, 5.6],
         gridcolor: '#f3f4f6',
         linecolor: '#9ca3af',
         tickfont: { family: '-apple-system, sans-serif', size: 13, color: '#1f2937' },
@@ -1732,6 +1771,16 @@ _JS = r"""
     Plotly.newPlot(plotEl, traces, layout, config).then(function () {
       plotEl.on('plotly_click', function (ev) {
         if (!ev.points || ev.points.length === 0) return;
+        var point = ev.points[0];
+        if (point.data && point.data.meta && point.data.meta.kind === 'bookmark') {
+          var row = document.querySelector('[data-bookmark-index="' + Number(point.customdata) + '"]');
+          if (row) {
+            var details = row.closest('details');
+            if (details) details.open = true;
+            row.scrollIntoView({ block: 'center', behavior: 'smooth' });
+          }
+          return;
+        }
         var id = ev.points[0].customdata || ev.points[0].id;
         if (id) jumpToIncident(id);
       });
@@ -1865,7 +1914,7 @@ _JS = r"""
     if (!top) top = [];
 
     var pkgPrefix = run.package || '';
-    var emptyFrameMsg;
+    var emptyFrameMsg = tr('未捕获到调用栈帧。', 'No stack frames captured.');
     if (inc.type === 'java_crash' || inc.type === 'native_crash') {
       if (ev.source === 'exit_info') {
         emptyFrameMsg = tr(
@@ -1890,13 +1939,13 @@ _JS = r"""
       ? '<div class="f-empty">' + emptyFrameMsg + '</div>'
       : top.map(function (line, i) {
           var isBiz = pkgPrefix && String(line).indexOf(pkgPrefix) >= 0;
-          return '<div class="f-line' + (isBiz ? ' biz' : '') + '" data-line="' + escapeAttr(line) + '" role="button" tabindex="0"' +
-            ' title="' + escapeAttr(tr('点击复制此栈帧', 'Click to copy this stack frame')) + '">' +
+          return '<div class="f-line' + (isBiz ? ' biz' : '') + '">' +
             '<span class="idx">#' + String(i).padStart(2, '0') + '</span><span>' + escapeHtml(line) + '</span></div>';
         }).join('');
     var frameCopyHint = top.length
-      ? '<span class="c"><span class="zh">点击下方任一栈帧即可复制；黄色行为业务包栈帧</span>' +
-        '<span class="en">Click any frame below to copy; yellow marks business-package frames</span>' +
+      ? '<span class="c"><span class="zh">黄色行为业务包栈帧</span>' +
+        '<span class="en">Yellow marks business-package frames</span> ' +
+        '<button class="stack-copy" type="button"><span class="zh">复制全部栈帧</span><span class="en">Copy all frames</span></button>' +
         '<span class="copy-state" aria-live="polite"></span></span>'
       : '<span class="c"><span class="zh">暂无可复制栈帧</span><span class="en">No stack frame available to copy</span></span>';
 
@@ -1948,9 +1997,12 @@ _JS = r"""
         (ev.fallback_reason ? statBox('降级原因', 'Fallback reason', ev.fallback_reason, '', { wide: true }) : '');
     } else if (inc.type === 'other') {
       typeFields =
-        statBox('问题类别', 'Issue category', ev.original_type || 'unknown') +
+        statBox('终止原因', 'Termination reason', terminationReasonLabel(otherTerminationReason(inc))) +
         sourceBox(ev.source) +
         statBox('设备时间戳', 'Device ts', ev.device_ts || '—') +
+        (ev.exit_subreason ? statBox('终止子原因', 'Termination subreason', ev.exit_subreason) : '') +
+        (ev.exit_info_description ? statBox('系统描述', 'System description', ev.exit_info_description, '', { wide: true }) : '') +
+        (ev.exit_info_rss_kb != null ? statBox('退出时 RSS', 'RSS at exit', ev.exit_info_rss_kb + ' KB') : '') +
         (ev.fallback_reason ? statBox('降级原因', 'Fallback reason', ev.fallback_reason, '', { wide: true }) : '');
     }
     typeFields =
@@ -2020,34 +2072,32 @@ _JS = r"""
       '<div class="sub-title"><span class="t"><span class="zh">Top 栈帧</span><span class="en">Top stack frames</span></span>' +
         frameCopyHint +
       '</div>' +
-      '<div class="frames">' + framesHtml + '</div>' +
+      '<div class="frames" role="region" aria-label="' + escapeAttr(tr('完整显示栈帧', 'Displayed stack frames')) + '">' + framesHtml + '</div>' +
       '<div class="sub-title" style="margin-top: 24px;">' +
         '<span class="t"><span class="zh">现场文件 Evidence files</span><span class="en">Evidence files</span></span>' +
       '</div>' +
       (filesParts.join('') || '<div class="file-line"><span class="k">—</span><span class="v-muted">' + tr('无附加文件', 'no extra files') + '</span></div>');
 
-    root.querySelectorAll('.f-line[data-line]').forEach(function (line) {
-      line.addEventListener('click', async function () {
-        var ok = await copyText(line.getAttribute('data-line'));
+    var stackCopy = root.querySelector('.stack-copy');
+    var copyFeedbackTimer;
+    if (stackCopy) {
+      stackCopy.addEventListener('click', async function () {
+        stackCopy.disabled = true;
+        // Copy exactly the displayed (deobfuscated/symbolized when available)
+        // frames in order, without synthetic UI row numbers or truncation.
+        var ok = await copyText(top.map(String).join('\n'));
+        stackCopy.disabled = false;
         var state = root.querySelector('.copy-state');
-        line.classList.toggle('copied', ok);
-        line.classList.toggle('copy-failed', !ok);
         if (state) {
-          state.textContent = ok ? tr('✓ 已复制', '✓ Copied') : tr('复制失败，请手动选择', 'Copy failed; select manually');
+          state.textContent = ok ? tr('✓ 已复制全部栈帧', '✓ All frames copied') : tr('复制失败，请手动选择整段栈帧', 'Copy failed; select the stack manually');
           state.className = 'copy-state ' + (ok ? 'ok' : 'fail');
         }
-        setTimeout(function () {
-          line.classList.remove('copied', 'copy-failed');
+        clearTimeout(copyFeedbackTimer);
+        copyFeedbackTimer = setTimeout(function () {
           if (state) { state.textContent = ''; state.className = 'copy-state'; }
-        }, 1400);
+        }, 2400);
       });
-      line.addEventListener('keydown', function (event) {
-        if (event.key === 'Enter' || event.key === ' ') {
-          event.preventDefault();
-          line.click();
-        }
-      });
-    });
+    }
   }
 
   function jumpToIncident(id) {
@@ -2180,9 +2230,9 @@ _JS = r"""
         '<th><span class="zh">元数据</span><span class="en">Metadata</span></th>' +
       '</tr></thead>' +
       '<tbody>' +
-      bookmarks.map(function (b) {
+      bookmarks.map(function (b, index) {
         var meta = b.metadata ? JSON.stringify(b.metadata) : '{}';
-        return '<tr>' +
+        return '<tr data-bookmark-index="' + index + '">' +
           '<td class="mono">' + escapeHtml(b.timestamp || '') + '</td>' +
           '<td><span class="chip blue">' + escapeHtml(b.label || '') + '</span></td>' +
           '<td class="mono v-muted">' + escapeHtml(meta) + '</td>' +
@@ -2396,6 +2446,17 @@ _JS = r"""
         if (window.Plotly) { clearInterval(wait); renderTimeline(); }
       }, 50);
     }
+    if (window.ResizeObserver) {
+      var timeline = document.getElementById('timeline-plot');
+      var lastWidth = timeline.clientWidth;
+      new ResizeObserver(function () {
+        var width = timeline.clientWidth;
+        if (width > 0 && width !== lastWidth) {
+          lastWidth = width;
+          renderTimeline();
+        }
+      }).observe(timeline);
+    }
   }
 
   if (document.readyState === 'loading') {
@@ -2425,7 +2486,7 @@ def render(result: Dict) -> str:
             evidence["original_type"] = original_type or "unknown"
         if (
             evidence.get("source") == "exit_info"
-            and incident.get("type") != "anr"
+            and incident.get("type") not in ("anr", "other")
             and not (evidence.get("exception_class") or evidence.get("signal") or evidence.get("top_frames"))
         ):
             continue
@@ -2477,7 +2538,12 @@ def render(result: Dict) -> str:
     html_incident_summary = {
         "record_count": sum(by_type.values()),
         "root_problem_count": len(groups),
-        "correlated_termination_count": 0,
+        "correlated_termination_count": sum(
+            1
+            for incident in raw_incidents
+            if incident.get("type") in ("java_crash", "native_crash", "anr")
+            and (incident.get("evidence") or {}).get("exit_info_correlated") is True
+        ),
         "by_type": by_type,
     }
 
@@ -2489,7 +2555,7 @@ def render(result: Dict) -> str:
     # Build the embedded JSON blocks. We split incidents/lifecycle from `report`
     # so each block is small and the JS reads them independently.
     report_block = {
-        "schema_version": result.get("schema_version", "1.17"),
+        "schema_version": result.get("schema_version", "1.18"),
         "run": {
             "package": pkg,
             "started_at": run.get("started_at"),

@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "title": "stability_auto_test report v1.17",
+  "title": "stability_auto_test report v1.18",
   "type": "object",
   "required": [
     "schema_version",
@@ -759,6 +759,48 @@
             },
             "termination_delay_sec": {
               "type": "number"
+            },
+            "termination_reason": {
+              "type": "string"
+            },
+            "termination_category": {
+              "type": "string"
+            },
+            "termination": {
+              "type": "object",
+              "required": [
+                "occurred",
+                "relationship",
+                "reason",
+                "source"
+              ],
+              "properties": {
+                "occurred": {
+                  "type": "boolean"
+                },
+                "relationship": {
+                  "type": "string",
+                  "enum": [
+                    "primary",
+                    "correlated"
+                  ]
+                },
+                "reason": {
+                  "type": "string"
+                },
+                "subreason": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": "string"
+                },
+                "source": {
+                  "type": "string"
+                }
+              }
             }
           }
         }

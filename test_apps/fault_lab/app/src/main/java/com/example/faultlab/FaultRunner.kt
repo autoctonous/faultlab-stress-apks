@@ -108,7 +108,7 @@ object FaultRunner {
                 exitProcess(0)
             }
             "NATIVE_SIGSEGV", "NATIVE_SIGABRT", "NATIVE_STACK_OVERFLOW",
-            "NATIVE_HEAP_LEAK", "NATIVE_SELFKILL" -> {
+            "NATIVE_HEAP_LEAK", "NATIVE_SELFKILL", "OTHER_SIGNALED_EXIT" -> {
                 mark(faultId, fault)
                 reportResources(faultId)  // pre-leak baseline (rss/fd/threads)
                 NativeLib.trigger(fault, faultId)

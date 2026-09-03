@@ -52,6 +52,7 @@ Fault receiver 只存在于普通 manifest 但受 `android.permission.DUMP` 保�
 | `NATIVE_SIGSEGV` / `NATIVE_SIGABRT` / `NATIVE_STACK_OVERFLOW` | JNI 崩溃（固定 abort 消息 `sat-abort-42`） |
 | `ANR_INPUT_SLEEP` / `ANR_MAIN_DEADLOCK` / `ANR_MAIN_BUSY` / `ANR_BROADCAST` / `ANR_SERVICE` | 各类 ANR |
 | `SELF_EXIT` / `REMOTE_PROCESS_EXIT` | 正常退出（主进程 / :remote） |
+| `OTHER_SIGNALED_EXIT` | 主进程以 SIGKILL 异常终止，无 Java/Native Crash 签名，用于验证“其他异常终止原因”；`NATIVE_SELFKILL` 为兼容别名 |
 | `JAVA_OOM` | 受控分块分配直到 OOM |
 | `FD_LEAK` / `THREAD_LEAK` / `NATIVE_HEAP_LEAK` | 资源泄漏（RESET 可恢复） |
 | `WAKELOCK_LEAK` | 获取 partial wakelock 直到 reset |

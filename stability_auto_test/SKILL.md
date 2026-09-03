@@ -1,6 +1,6 @@
 ---
 name: stability-auto-test
-description: 对 Android APK 做稳定性测试、监控 Java/Native 崩溃、ANR、进程异常退出时使用。给定包名，连接安卓设备/模拟器后自动监听 logcat 与 dropbox，捕获稳定性事件并落盘现场快照，测试结束后输出稳定性总结并弹出网页报告。
+description: 对 Android APK 做稳定性测试、监控 Java/Native 崩溃、ANR、其他异常终止原因时使用。给定包名，连接安卓设备/模拟器后自动监听 logcat、ApplicationExitInfo 与 dropbox，捕获稳定性事件并落盘现场快照，测试结束后输出稳定性总结并弹出网页报告。
 when_to_use: 用户说"帮我跑稳定性测试"、"测一下这个 APK 的稳定性"、"监控 crash 和 ANR"、"看下 APK 有没有崩溃"、"跑 stability-auto-test"时触发。
 argument-hint: <package> [duration] [--device serial] [--config path] [--output dir]
 ---
@@ -115,7 +115,7 @@ open <output_dir>/report.html
 
 **进程概览**
 
-| 进程 | uptime% | 重启 | Java crash | Native crash | ANR | 异常退出 |
+| 进程 | uptime% | 重启 | Java crash | Native crash | ANR | 其他异常终止原因 |
 |---|---|---|---|---|---|---|
 
 **关键事件**（无则省略此节）

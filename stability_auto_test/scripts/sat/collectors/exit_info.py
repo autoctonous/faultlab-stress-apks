@@ -51,6 +51,19 @@ STABILITY_FAILURE_REASONS = {
     REASON_SIGNALED,
 }
 
+# Failure reasons that describe an abnormal process termination but are not,
+# by themselves, proof of a Java crash, native crash or ANR. These become the
+# report's ``other`` issue type (displayed as "other abnormal termination
+# causes"). A matching primary incident still wins and receives the ExitInfo
+# record as termination evidence, so one physical failure is counted once.
+OTHER_ABNORMAL_TERMINATION_REASONS = {
+    REASON_LOW_MEMORY,
+    REASON_INITIALIZATION_FAILURE,
+    REASON_DEPENDENCY_DEATH,
+    REASON_EXCESSIVE_RESOURCE_USAGE,
+    REASON_SIGNALED,
+}
+
 
 @dataclass
 class ExitInfoRecord:

@@ -64,9 +64,31 @@ def correlate_exit_info(
         if matched is not None:
             rec["correlated_incident_id"] = matched.get("id")
             evidence = matched.setdefault("evidence", {})
+            existing_termination = evidence.get("termination") or {}
+            if (
+                matched.get("type") == "other"
+                and existing_termination.get("relationship") == "primary"
+            ):
+                # This incident was created from this ExitInfo termination.
+                # Re-reading the same record during report assembly must not
+                # turn its primary evidence into a self-correlation.
+                if "exit_info_reason" not in evidence:
+                    evidence["exit_info_reason"] = rec.get("exit_reason")
+                continue
             evidence["exit_info_correlated"] = True
             if "exit_info_reason" not in evidence:
                 evidence["exit_info_reason"] = rec.get("exit_reason")
+            # Termination is an outcome of the root incident, not a second
+            # incident. This keeps Java/native/ANR single-count semantics.
+            evidence["termination"] = {
+                "occurred": True,
+                "relationship": "correlated",
+                "reason": rec.get("exit_reason") or "",
+                "subreason": rec.get("exit_subreason") or "",
+                "status": rec.get("status") or "",
+                "description": rec.get("description") or "",
+                "source": rec.get("source") or "exit_info",
+            }
         else:
             rec["correlated_incident_id"] = None
     return exit_records

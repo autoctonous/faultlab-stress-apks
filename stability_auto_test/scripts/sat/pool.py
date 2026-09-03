@@ -38,7 +38,12 @@ from .analyzers.java_retrace import deobfuscate_stack
 from .analyzers.native_symbolizer import symbolize_frames
 from .backpressure import BackpressureController, EvidenceSampler
 from .collectors.device_health import DeviceHealthMonitor
-from .collectors.exit_info import exit_info_available, latest_watermark, query_exit_info
+from .collectors.exit_info import (
+    OTHER_ABNORMAL_TERMINATION_REASONS,
+    exit_info_available,
+    latest_watermark,
+    query_exit_info,
+)
 from .collectors.logcat import LogcatStream
 from .collectors.resource_risk import ResourceRiskDetector, ResourceRiskMonitor
 from .context import LogcatContextBuffer, LogEntry, format_context_slice
@@ -1289,12 +1294,18 @@ class CollectorPool:
 
         - Records already seen via logcat attach `exit_info` as a supporting
           source (annotating the incident JSON, cross-source dedup).
-        - Unmatched *failure* records become new incidents so a crash/ANR/LMK
-          that happened during a logcat gap can never produce a false "stable".
+        - Unmatched crash/ANR records recover the primary issue; unmatched
+          low-memory/signal/initialization/dependency/resource-usage failures
+          become ``other`` abnormal-termination incidents.
         - Expected exits are audited in the `exit_info` list only.
         """
         for rec in records:
             if getattr(rec, "expected", False):
+                continue
+            taxonomy = self._exit_taxonomy(rec)
+            # Unknown lifecycle endings remain collector facts. Only a
+            # framework-classified failure may become a report incident.
+            if taxonomy != "failure":
                 continue
             event_type = self._exit_info_event_type(rec)
             obs_type = "process_exit" if event_type == EVENT_PROCESS_DEATH else event_type
@@ -1428,6 +1439,15 @@ class CollectorPool:
             evidence["exit_info_rss_kb"] = rec.rss_kb
         if getattr(rec, "raw_reason", ""):
             evidence["exit_info_raw_reason"] = rec.raw_reason
+        evidence["termination"] = {
+            "occurred": True,
+            "relationship": "correlated",
+            "reason": getattr(rec, "exit_reason", "") or "",
+            "subreason": getattr(rec, "exit_subreason", "") or "",
+            "status": getattr(rec, "status", "") or "",
+            "description": getattr(rec, "description", "") or "",
+            "source": SOURCE_EXIT_INFO,
+        }
         from .atomic_io import atomic_write_json
 
         try:
@@ -1463,6 +1483,15 @@ class CollectorPool:
             # No existing crash occurrence in the window: default to java
             # (most Android crashes are Java) with reduced confidence.
             event_type = EVENT_JAVA_CRASH
+        elif event_type == EVENT_PROCESS_DEATH:
+            reason = getattr(rec, "exit_reason", "")
+            if reason not in OTHER_ABNORMAL_TERMINATION_REASONS:
+                # Defensive guard: normal and unknown lifecycle endings must
+                # never be promoted into stability issues.
+                return
+            # Keep ``other`` as the stable machine key for backward-compatible
+            # policy files. Its user-facing category is now precise.
+            event_type = "other"
         event = StabilityEvent(
             event_type=event_type,
             process=observation.process,
@@ -1470,7 +1499,7 @@ class CollectorPool:
             triggered_at=self._exit_info_triggered_at(rec),
             severity=observation.severity,
             summary=(
-                f"exit-info {observation.subtype}"
+                f"abnormal termination: {observation.subtype}"
                 + (
                     f": {getattr(rec, 'description', '')[:120]}"
                     if getattr(rec, "description", "")
@@ -1498,8 +1527,19 @@ class CollectorPool:
                     "supporting_sources": [SOURCE_EXIT_INFO],
                     "exit_info_reason": getattr(rec, "exit_reason", ""),
                     "exit_taxonomy": self._exit_taxonomy(rec),
+                    "termination_reason": getattr(rec, "exit_reason", ""),
+                    "termination_category": "other_abnormal_termination",
                     "detection_confidence": observation.confidence,
                     "evidence_completeness": "exit_info_only",
+                    "termination": {
+                        "occurred": True,
+                        "relationship": "primary",
+                        "reason": getattr(rec, "exit_reason", "") or "",
+                        "subreason": getattr(rec, "exit_subreason", "") or "",
+                        "status": getattr(rec, "status", "") or "",
+                        "description": getattr(rec, "description", "") or "",
+                        "source": SOURCE_EXIT_INFO,
+                    },
                 }
                 if getattr(rec, "exit_subreason", ""):
                     evidence_extra["exit_subreason"] = rec.exit_subreason

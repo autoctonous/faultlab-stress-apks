@@ -125,7 +125,7 @@ def test_build_and_schema_validate(tmp_path: Path):
     written = result_builder.write(result, tmp_path)
     assert written.exists()
     on_disk = json.loads(written.read_text())
-    assert on_disk["schema_version"] == "1.17"
+    assert on_disk["schema_version"] == "1.18"
     assert on_disk["event_pipeline"]["detected_count"] == 0
 
 
@@ -163,6 +163,56 @@ def test_unknown_stability_issue_is_reported_as_other(tmp_path: Path):
     assert result["incidents"][0]["evidence"]["original_type"] == "watchdog_violation"
     assert result["incident_summary"]["by_type"]["other"] == 1
     assert result["issue_groups"][0]["type"] == "other"
+    jsonschema.validate(result, json.loads(SCHEMA_PATH.read_text()))
+
+
+def test_exit_info_abnormal_termination_is_reported_as_other(tmp_path: Path):
+    incidents_dir = tmp_path / "incidents"
+    incidents_dir.mkdir()
+    (incidents_dir / "other_001.json").write_text(
+        json.dumps(
+            {
+                "type": "other",
+                "process": "com.example.app",
+                "pid": 2468,
+                "triggered_at": "2026-05-21 10:00:00.000",
+                "severity": "error",
+                "summary": "abnormal termination: low_memory",
+                "evidence": {
+                    "source": "exit_info",
+                    "exit_info_reason": "low_memory",
+                    "termination_reason": "low_memory",
+                    "termination_category": "other_abnormal_termination",
+                    "termination": {
+                        "occurred": True,
+                        "relationship": "primary",
+                        "reason": "low_memory",
+                        "subreason": "",
+                        "status": "",
+                        "description": "",
+                        "source": "exit_info",
+                    },
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    started = datetime(2026, 5, 21, 10, 0, 0, tzinfo=timezone.utc)
+    result = result_builder.build(
+        output_dir=tmp_path,
+        package="com.example.app",
+        started_at=started,
+        ended_at=datetime(2026, 5, 21, 10, 5, 0, tzinfo=timezone.utc),
+        device={"serial": "x"},
+        config_effective={"package": "com.example.app"},
+        exit_code=0,
+        exit_reason="duration_elapsed",
+    )
+
+    assert len(result["incidents"]) == 1
+    assert result["incidents"][0]["type"] == "other"
+    assert result["incident_summary"]["by_type"]["other"] == 1
+    assert result["verdict"] == "unstable"
     jsonschema.validate(result, json.loads(SCHEMA_PATH.read_text()))
 
 
