@@ -1,0 +1,354 @@
+schema_version: 2
+
+project:
+  id: apk-auto-test
+  repo_root: .
+
+case_library:
+  path: test_cases/dynamic-cases.yaml
+
+execution:
+  default_target: change
+  mandatory_static_target: static-full
+  variables:
+    fault_apk: test_apps/fault_lab/app/build/outputs/apk/debug/app-debug.apk
+
+coverage:
+  subject_paths:
+    - .agents/skills/project-test/**
+    - test-plan.yaml
+    - test_cases/**
+    - perf_auto_test/SKILL.md
+    - perf_auto_test/scripts/**
+    - stability_auto_test/SKILL.md
+    - stability_auto_test/scripts/**
+    - stability_auto_test/test-plan.yaml
+    - test_apps/fault_lab/**
+  ignore_paths:
+    - "**/__pycache__/**"
+    - "**/.pytest_cache/**"
+    - "**/.ruff_cache/**"
+    - "**/build/**"
+    - "**/*.egg-info/**"
+    - "**/reports/**"
+
+test_assets:
+  protected_paths:
+    - .agents/skills/project-test/**
+    - test-plan.yaml
+    - test_cases/**
+    - perf_auto_test/scripts/tests/**
+    - stability_auto_test/scripts/tests/**
+    - perf_auto_test/scripts/schemas/**
+    - stability_auto_test/scripts/schemas/**
+    - test_apps/fault_lab/app/src/**
+    - test_apps/fault_lab/app/*.kts
+    - test_apps/fault_lab/*.kts
+    - test_apps/fault_lab/app/proguard-rules.pro
+    - test_apps/fault_lab/README.md
+
+maintenance:
+  editable_paths:
+    - .agents/skills/project-test/**
+    - test-plan.yaml
+    - test_cases/**
+    - perf_auto_test/scripts/tests/**
+    - stability_auto_test/scripts/tests/**
+    - perf_auto_test/scripts/schemas/**
+    - stability_auto_test/scripts/schemas/**
+    - test_apps/fault_lab/app/src/**
+    - test_apps/fault_lab/app/*.kts
+    - test_apps/fault_lab/*.kts
+    - test_apps/fault_lab/app/proguard-rules.pro
+    - test_apps/fault_lab/README.md
+
+requirements:
+  adb:
+    kind: binary
+    value: adb
+  device:
+    kind: variable
+    name: device
+  fault_apk:
+    kind: path_variable
+    name: fault_apk
+  gradle:
+    kind: binary
+    value: gradle
+  android_home:
+    kind: environment
+    name: ANDROID_HOME
+
+inventory:
+  - id: perf-host
+    cwd: perf_auto_test/scripts
+    argv: ["{python}", -m, pytest, --collect-only, -q, -p, "no:cacheprovider", --ignore=tests/device]
+    parser: pytest_collect
+    expected_count: 283
+    timeout_seconds: 120
+  - id: stability-host
+    cwd: stability_auto_test/scripts
+    argv: ["{python}", -m, pytest, --collect-only, -q, -p, "no:cacheprovider", --ignore=tests/device]
+    parser: pytest_collect
+    expected_count: 464
+    timeout_seconds: 120
+  - id: perf-device
+    cwd: perf_auto_test/scripts
+    argv: ["{python}", -m, pytest, --collect-only, -q, -p, "no:cacheprovider", tests/device]
+    parser: pytest_collect
+    expected_count: 1
+    catalog_executor: perf-device-pytest
+    timeout_seconds: 120
+  - id: stability-device
+    cwd: stability_auto_test/scripts
+    argv: ["{python}", -m, pytest, --collect-only, -q, -p, "no:cacheprovider", tests/device]
+    parser: pytest_collect
+    expected_count: 29
+    catalog_executor: stability-device-pytest
+    timeout_seconds: 120
+
+suites:
+  skill-quality:
+    kind: static
+    description: 校验测试计划、用例库、清单映射、辅助程序行为和 Python 代码规范。
+    commands:
+      - cwd: .
+        argv: ["{python}", .agents/skills/project-test/scripts/testctl.py, --config, "{plan_path}", validate]
+        timeout_seconds: 120
+        evidence:
+          - type: log
+            contains: ['"status": "PASS"']
+      - cwd: .
+        argv: ["{python}", .agents/skills/project-test/scripts/testctl.py, --config, "{plan_path}", inventory, --check]
+        timeout_seconds: 180
+        evidence:
+          - type: log
+            contains: ['"status": "PASS"']
+      - cwd: .
+        argv: ["{python}", -B, -m, unittest, discover, -v, -s, .agents/skills/project-test/scripts, -p, test_testctl.py]
+        timeout_seconds: 180
+        evidence:
+          - type: log
+            regex: ['Ran [2-9][0-9] tests', '(?m)^OK$']
+      - cwd: .
+        argv: ["{python}", -m, ruff, check, .agents/skills/project-test/scripts]
+        timeout_seconds: 120
+        evidence:
+          - type: log
+            contains: [All checks passed!]
+
+  perf-quality:
+    kind: static
+    description: 执行 perf_auto_test 的完整代码检查和主机端回归测试。
+    commands:
+      - cwd: perf_auto_test/scripts
+        argv: ["{python}", -m, ruff, check, --select, "E9,F63,F7,F82", pat, tests]
+        timeout_seconds: 180
+        evidence:
+          - type: log
+            contains: [All checks passed!]
+      - cwd: perf_auto_test/scripts
+        argv: ["{python}", -m, pytest, -q, -p, "no:cacheprovider", --ignore=tests/device]
+        timeout_seconds: 300
+        fail_on_skip: true
+        evidence:
+          - type: log
+            regex: ['283 passed in']
+
+  stability-quality:
+    kind: static
+    description: 执行 stability_auto_test 的完整代码检查和主机端回归测试。
+    commands:
+      - cwd: stability_auto_test/scripts
+        argv: ["{python}", -m, ruff, check, --select, "E9,F63,F7,F82", --per-file-ignores, "sat/reporter/result.py:F821", sat, tests]
+        timeout_seconds: 180
+        evidence:
+          - type: log
+            contains: [All checks passed!]
+      - cwd: stability_auto_test/scripts
+        argv: ["{python}", -m, pytest, -q, -p, "no:cacheprovider", --ignore=tests/device]
+        timeout_seconds: 420
+        fail_on_skip: true
+        evidence:
+          - type: log
+            regex: ['464 passed in']
+
+  packaging:
+    kind: static
+    description: 构建两个生产 wheel，并验证 wheel 输出物存在。
+    commands:
+      - cwd: perf_auto_test/scripts
+        argv: ["{python}", -B, "{repo_root}/.agents/skills/project-test/scripts/build_wheel_isolated.py", --source, "{repo_root}/perf_auto_test/scripts", --wheel-dir, "{artifact_dir}/wheels"]
+        timeout_seconds: 300
+        evidence:
+          - type: glob
+            pattern: "{artifact_dir}/wheels/perf_auto_test-*.whl"
+            min_count: 1
+            min_bytes: 1000
+      - cwd: stability_auto_test/scripts
+        argv: ["{python}", -B, "{repo_root}/.agents/skills/project-test/scripts/build_wheel_isolated.py", --source, "{repo_root}/stability_auto_test/scripts", --wheel-dir, "{artifact_dir}/wheels"]
+        timeout_seconds: 300
+        evidence:
+          - type: glob
+            pattern: "{artifact_dir}/wheels/stability_auto_test-*.whl"
+            min_count: 1
+            min_bytes: 1000
+
+  static-full:
+    kind: composite
+    description: 每次功能测试或动态测试都必须执行的完整静态门禁。
+    includes: [skill-quality, perf-quality, stability-quality, packaging]
+
+features:
+  project-test-infrastructure:
+    description: Skill 路由、覆盖审计、证据执行器、测试计划和动态用例库。
+    paths:
+      - .agents/skills/project-test/**
+      - test-plan.yaml
+      - test_cases/**
+    dynamic_cases: [SKILL-SIM-001, SKILL-SIM-002, SKILL-SIM-003]
+
+  perf-core:
+    description: 性能测试命令行/API、设备发现、任务编排、状态和配置。
+    paths:
+      - perf_auto_test/SKILL.md
+      - perf_auto_test/scripts/pat/api.py
+      - perf_auto_test/scripts/pat/cli.py
+      - perf_auto_test/scripts/pat/adb.py
+      - perf_auto_test/scripts/pat/device.py
+      - perf_auto_test/scripts/pat/discovery.py
+      - perf_auto_test/scripts/pat/pool.py
+      - perf_auto_test/scripts/pat/status.py
+      - perf_auto_test/scripts/tests/test_api.py
+      - perf_auto_test/scripts/tests/test_cli.py
+      - perf_auto_test/scripts/tests/test_adb.py
+      - perf_auto_test/scripts/tests/test_device.py
+      - perf_auto_test/scripts/tests/test_discovery.py
+      - perf_auto_test/scripts/tests/test_pool.py
+      - perf_auto_test/scripts/tests/test_status.py
+      - perf_auto_test/scripts/pyproject.toml
+    dynamic_cases: [PERF-DEMO-001, PERF-E2E-001]
+
+  perf-collection:
+    description: CPU、内存、存储 I/O、阈值、证据转储和生命周期采集。
+    paths:
+      - perf_auto_test/scripts/pat/collectors/**
+      - perf_auto_test/scripts/pat/dumpers/**
+      - perf_auto_test/scripts/pat/alerting.py
+      - perf_auto_test/scripts/pat/storage.py
+      - perf_auto_test/scripts/tests/test_cpu_collector.py
+      - perf_auto_test/scripts/tests/test_memory_collector.py
+      - perf_auto_test/scripts/tests/test_io_collector.py
+      - perf_auto_test/scripts/tests/test_dumpers.py
+      - perf_auto_test/scripts/tests/test_incident_logcat.py
+      - perf_auto_test/scripts/tests/test_alerting.py
+      - perf_auto_test/scripts/tests/test_storage.py
+    dynamic_cases: [PERF-DEMO-001, PERF-E2E-001]
+
+  perf-reporting:
+    description: 性能报告 JSON 结构、结果聚合以及 HTML/Markdown 输出。
+    paths:
+      - perf_auto_test/scripts/pat/reporter/**
+      - perf_auto_test/scripts/pat/demo/**
+      - perf_auto_test/scripts/schemas/**
+      - perf_auto_test/scripts/tests/test_reporter_*.py
+    dynamic_cases: [PERF-DEMO-001, PERF-E2E-001]
+
+  stability-core:
+    description: 稳定性测试命令行/API、配置、设备编排、健康状态、策略和运行时。
+    paths:
+      - stability_auto_test/SKILL.md
+      - stability_auto_test/test-plan.yaml
+      - stability_auto_test/scripts/sat/api.py
+      - stability_auto_test/scripts/sat/cli.py
+      - stability_auto_test/scripts/sat/config.py
+      - stability_auto_test/scripts/sat/device.py
+      - stability_auto_test/scripts/sat/health.py
+      - stability_auto_test/scripts/sat/policy.py
+      - stability_auto_test/scripts/sat/pool.py
+      - stability_auto_test/scripts/sat/tasks.py
+      - stability_auto_test/scripts/sat/recovery.py
+      - stability_auto_test/scripts/sat/status.py
+      - stability_auto_test/scripts/tests/test_api.py
+      - stability_auto_test/scripts/tests/test_cli.py
+      - stability_auto_test/scripts/tests/test_config_validation.py
+      - stability_auto_test/scripts/tests/test_device.py
+      - stability_auto_test/scripts/tests/test_health.py
+      - stability_auto_test/scripts/tests/test_policy.py
+      - stability_auto_test/scripts/tests/test_pool.py
+      - stability_auto_test/scripts/tests/test_recovery.py
+      - stability_auto_test/scripts/tests/test_status.py
+      - stability_auto_test/scripts/pyproject.toml
+    dynamic_cases: [SAT-DEMO-001, SAT-E2E-001, SAT-E2E-002, SAT-E2E-011, SAT-E2E-015, SAT-E2E-029]
+
+  stability-detection:
+    description: 崩溃、ANR、进程退出、事件融合、分析器、采集器、转储器和证据。
+    paths:
+      - stability_auto_test/scripts/sat/analyzers/**
+      - stability_auto_test/scripts/sat/collectors/**
+      - stability_auto_test/scripts/sat/dumpers/**
+      - stability_auto_test/scripts/sat/evidence/**
+      - stability_auto_test/scripts/sat/detection.py
+      - stability_auto_test/scripts/sat/fusion.py
+      - stability_auto_test/scripts/sat/offline.py
+      - stability_auto_test/scripts/sat/observations.py
+      - stability_auto_test/scripts/tests/test_*detection*.py
+      - stability_auto_test/scripts/tests/test_*collector*.py
+      - stability_auto_test/scripts/tests/test_*crash*.py
+      - stability_auto_test/scripts/tests/test_*anr*.py
+      - stability_auto_test/scripts/tests/test_*exit*.py
+      - stability_auto_test/scripts/tests/test_dumpers.py
+      - stability_auto_test/scripts/tests/test_fusion.py
+    dynamic_cases: [SAT-E2E-003, SAT-E2E-004, SAT-E2E-005, SAT-E2E-006, SAT-E2E-007, SAT-E2E-008, SAT-E2E-009, SAT-E2E-010, SAT-E2E-011, SAT-E2E-012, SAT-E2E-013, SAT-E2E-016, SAT-E2E-019, SAT-E2E-020, SAT-E2E-021, SAT-E2E-022, SAT-E2E-025]
+
+  stability-reporting-security:
+    description: 日志、结构定义、JSON/HTML/JUnit 输出、导出、聚合、趋势和脱敏。
+    paths:
+      - stability_auto_test/scripts/sat/reporter/**
+      - stability_auto_test/scripts/sat/journal.py
+      - stability_auto_test/scripts/sat/storage.py
+      - stability_auto_test/scripts/sat/redaction.py
+      - stability_auto_test/scripts/sat/aggregate.py
+      - stability_auto_test/scripts/sat/indexer.py
+      - stability_auto_test/scripts/sat/compare.py
+      - stability_auto_test/scripts/sat/demo/**
+      - stability_auto_test/scripts/schemas/**
+      - stability_auto_test/scripts/tests/test_report*.py
+      - stability_auto_test/scripts/tests/test_journal.py
+      - stability_auto_test/scripts/tests/test_storage.py
+      - stability_auto_test/scripts/tests/test_redaction.py
+      - stability_auto_test/scripts/tests/test_export_bundle.py
+      - stability_auto_test/scripts/tests/test_aggregate_report.py
+      - stability_auto_test/scripts/tests/test_trend_report.py
+    dynamic_cases: [SAT-DEMO-001, SAT-E2E-012, SAT-E2E-014, SAT-E2E-025]
+
+  stability-extensions-resources:
+    description: 工作负载、插件、回放、实时服务、通知、测试矩阵和资源风险。
+    paths:
+      - stability_auto_test/scripts/sat/workloads/**
+      - stability_auto_test/scripts/sat/plugins/**
+      - stability_auto_test/scripts/sat/replay.py
+      - stability_auto_test/scripts/sat/live.py
+      - stability_auto_test/scripts/sat/webhook.py
+      - stability_auto_test/scripts/sat/matrix.py
+      - stability_auto_test/scripts/sat/quota.py
+      - stability_auto_test/scripts/sat/selfmon.py
+      - stability_auto_test/scripts/sat/collectors/resource_risk.py
+      - stability_auto_test/scripts/tests/test_*workload*.py
+      - stability_auto_test/scripts/tests/test_plugin*.py
+      - stability_auto_test/scripts/tests/test_replay.py
+      - stability_auto_test/scripts/tests/test_live*.py
+      - stability_auto_test/scripts/tests/test_webhook.py
+      - stability_auto_test/scripts/tests/test_matrix.py
+      - stability_auto_test/scripts/tests/test_resource*.py
+      - stability_auto_test/scripts/tests/test_quota.py
+      - stability_auto_test/scripts/tests/test_selfmon.py
+    dynamic_cases: [SAT-E2E-017, SAT-E2E-018, SAT-E2E-023, SAT-E2E-024, SAT-E2E-026, SAT-E2E-027, SAT-E2E-028, SAT-E2E-029]
+
+  fault-lab:
+    description: 共享的确定性 Android 测试 APK 及全部设备业务场景。
+    paths:
+      - test_apps/fault_lab/**
+      - perf_auto_test/scripts/tests/device/**
+      - stability_auto_test/scripts/tests/device/**
+    dynamic_cases: [PERF-E2E-001, SAT-E2E-001, SAT-E2E-002, SAT-E2E-003, SAT-E2E-004, SAT-E2E-005, SAT-E2E-006, SAT-E2E-007, SAT-E2E-008, SAT-E2E-009, SAT-E2E-010, SAT-E2E-011, SAT-E2E-012, SAT-E2E-013, SAT-E2E-014, SAT-E2E-015, SAT-E2E-016, SAT-E2E-017, SAT-E2E-018, SAT-E2E-019, SAT-E2E-020, SAT-E2E-021, SAT-E2E-022, SAT-E2E-023, SAT-E2E-024, SAT-E2E-025, SAT-E2E-026, SAT-E2E-027, SAT-E2E-028, SAT-E2E-029]

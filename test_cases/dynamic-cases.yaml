@@ -1,0 +1,477 @@
+schema_version: 1
+
+executors:
+  skill-unittest:
+    requires: []
+    command:
+      cwd: .agents/skills/project-test/scripts
+      argv: ["{python}", -B, -m, unittest, -v, "{selector}"]
+      timeout_seconds: 120
+      fail_on_skip: true
+      evidence:
+        - type: log
+          regex: ['Ran 1 test', '(?m)^OK$']
+
+  perf-demo:
+    requires: []
+    command:
+      cwd: perf_auto_test/scripts
+      argv:
+        - "{python}"
+        - -c
+        - "import sys; from pathlib import Path; from pat.demo import generate_demo as d; d.OUTPUT_DIR = Path(sys.argv[1]); d.main()"
+        - "{artifact_dir}/cases/{case_id}"
+      timeout_seconds: 180
+      evidence:
+        - type: log
+          contains: [Demo report]
+        - type: json_schema
+          path: "{artifact_dir}/cases/{case_id}/report.json"
+          schema: perf_auto_test/scripts/schemas/report.schema.json
+          assertions:
+            - path: schema_version
+              equals: "1.1"
+            - path: processes
+              min_items: 1
+            - path: incidents
+              min_items: 1
+        - type: file
+          path: "{artifact_dir}/cases/{case_id}/report.html"
+          min_bytes: 10000
+          contains: [plotly]
+        - type: glob
+          pattern: "{artifact_dir}/cases/{case_id}/*.csv"
+          min_count: 3
+          min_bytes: 20
+
+  stability-demo:
+    requires: []
+    command:
+      cwd: stability_auto_test/scripts
+      argv:
+        - "{python}"
+        - -B
+        - "{repo_root}/.agents/skills/project-test/scripts/generate_stability_fixture.py"
+        - --output
+        - "{artifact_dir}/cases/{case_id}"
+      timeout_seconds: 180
+      evidence:
+        - type: log
+          contains: [Demo report]
+        - type: json_schema
+          path: "{artifact_dir}/cases/{case_id}/report.json"
+          schema: stability_auto_test/scripts/schemas/report.schema.json
+          assertions:
+            - path: schema_version
+              equals: "1.18"
+            - path: incidents
+              min_items: 1
+            - path: issue_groups
+              min_items: 1
+            - path: verdict
+              equals: unstable
+        - type: file
+          path: "{artifact_dir}/cases/{case_id}/report.html"
+          min_bytes: 10000
+          contains: [plotly]
+        - type: glob
+          pattern: "{artifact_dir}/cases/{case_id}/*.csv"
+          min_count: 2
+          min_bytes: 20
+
+  perf-device-pytest:
+    requires: [adb, device, fault_apk]
+    command:
+      cwd: perf_auto_test/scripts
+      argv: ["{python}", -m, pytest, -q, "{selector}", --device, "{device}", --fault-apk, "{fault_apk}", --junitxml, "{artifact_dir}/{case_id}.xml"]
+      timeout_seconds: 1800
+      fail_on_skip: true
+      evidence:
+        - type: log
+          regex: ['1 passed in']
+        - type: junit
+          path: "{artifact_dir}/{case_id}.xml"
+          min_tests: 1
+          allow_skips: false
+
+  stability-device-pytest:
+    requires: [adb, device, fault_apk]
+    command:
+      cwd: stability_auto_test/scripts
+      argv: ["{python}", -m, pytest, -q, "{selector}", --device, "{device}", --fault-apk, "{fault_apk}", --junitxml, "{artifact_dir}/{case_id}.xml"]
+      timeout_seconds: 1800
+      fail_on_skip: true
+      evidence:
+        - type: log
+          regex: ['1 passed in']
+        - type: junit
+          path: "{artifact_dir}/{case_id}.xml"
+          min_tests: 1
+          allow_skips: false
+
+x-skill-common: &skill-common
+  features: [project-test-infrastructure]
+  executor: skill-unittest
+  timeout_seconds: 120
+  requirements: []
+  arrange: 创建隔离的临时 Git 仓库、测试计划、用例库和输出目录。
+  observe: 读取生成的覆盖/结果 JSON、命令日志、证据哈希和仓库快照。
+  cleanup: 由 TemporaryDirectory 删除所有测试夹具，并确认真实仓库没有被修改。
+  expected_outputs:
+    - unittest 日志只包含一个通过的测试，并且没有跳过、失败或错误。
+    - 模拟工作流生成可解析的 JSON 输出物，并给出确定性结论。
+
+x-demo-common: &demo-common
+  timeout_seconds: 180
+  requirements: []
+  arrange: 在隔离的运行输出目录中使用带固定种子的确定性演示数据。
+  observe: 以 report.json 为权威输出，并检查 HTML、CSV、事件证据和配套命令日志。
+  cleanup: 保留不可变的运行输出物供复查，不改变设备或仓库状态。
+
+x-sat-device-common: &sat-device-common
+  executor: stability-device-pytest
+  timeout_seconds: 1800
+  requirements: [adb, device, fault_apk]
+  arrange: 安装或重置共享的 Fault Lab APK，启动干净的目标进程，清除过期观察数据并开始 SAT 采集。
+  observe: 以 SAT 的 report.json 为权威输出，并读取 JUnit、事件证据、生命周期和采集器健康状态输出物。
+  cleanup: 调用 Fault Lab RESET 并清理夹具，断言应用和模拟器恢复到受控的干净状态。
+  expected_outputs:
+    - JUnit 记录一个通过的测试，并且没有跳过、失败或错误。
+    - 测试读取结构合法的 report.json，并断言场景专属的事件、生命周期、证据、健康状态和清理事实。
+
+cases:
+  - <<: *skill-common
+    id: SKILL-SIM-001
+    title: 退出码为零但缺少输出物时必须失败
+    description: 证明证据门禁会拒绝进程执行成功但没有生成必需输出物的情况。
+    selector: test_testctl.DemoWorkflowTests.test_zero_exit_without_required_output_fails
+    act: 运行一个无实际操作的命令，并声明一个缺失的 JSON 输出物。
+    assert: result.json 的结论为 FAIL，且证据记录明确指出缺失的输出物。
+
+  - <<: *skill-common
+    id: SKILL-SIM-002
+    title: 通过覆盖缺口扩充用例库
+    description: 证明未映射的变更功能会保持为覆盖缺口，直到新增有效动态用例和功能映射。
+    selector: test_testctl.DemoWorkflowTests.test_gap_becomes_covered_after_case_is_added
+    act: 审计发生变化的源文件，添加模拟用例库条目和映射，然后再次审计。
+    assert: 第一次覆盖输出物为 GAP，第二次为 COVERED，且新增用例已被选中。
+
+  - <<: *skill-common
+    id: SKILL-SIM-003
+    title: 静态门禁先于选中的动态用例执行
+    description: 证明功能测试会先执行强制静态检查，再执行选中的动态用例，并验证两者的输出物。
+    selector: test_testctl.DemoWorkflowTests.test_feature_run_orders_static_before_dynamic_and_passes
+    act: 执行一个模拟功能目标，其静态命令和动态命令分别生成结构化证据。
+    assert: result.json 为 PASS，先列出静态测试，再列出一个选中的动态用例，并记录每个输出物的哈希。
+
+  - <<: *demo-common
+    id: PERF-DEMO-001
+    title: 性能报告流水线演示
+    description: 在无需设备的情况下生成确定性的多进程 CPU、内存和存储 I/O 事件，并渲染完整报告流水线。
+    features: [perf-core, perf-collection, perf-reporting]
+    executor: perf-demo
+    selector: deterministic-perf-demo
+    act: 生成带固定种子的 CPU、内存、I/O、生命周期、事件、JSON、CSV 和 HTML 输出。
+    assert: report.json 符合 1.1 版结构定义并包含进程和事件，至少存在三个 CSV，且 report.html 具有有效内容。
+    expected_outputs:
+      - 结构合法的 report.json，其中进程和事件均非空。
+      - 非空的 report.html，以及至少三个原始 CSV 输出文件。
+
+  - <<: *demo-common
+    id: SAT-DEMO-001
+    title: 稳定性报告流水线夹具
+    description: 使用当前生产报告构建器生成确定性的 Java 崩溃报告，并在无需设备的情况下渲染完整输出流水线。
+    features: [stability-core, stability-reporting-security]
+    executor: stability-demo
+    selector: schema-current-stability-fixture
+    act: 向生产报告构建器输入确定性的生命周期和事件证据，然后生成 JSON、CSV、日志、事件和 HTML 输出。
+    assert: report.json 符合 1.18 版结构定义，包含事件、问题分组和 unstable 结论；至少存在两个 CSV，且 report.html 具有有效内容。
+    expected_outputs:
+      - 结构合法的 1.18 版 report.json，其中包含事件、问题分组和 unstable 结论。
+      - 非空的 report.html、CSV 数据流、logcat 占位文件和事件证据文件。
+
+  - id: PERF-E2E-001
+    title: 性能 CPU、内存、I/O、多进程及报告验收
+    description: 使用确定性的 Fault Lab 负载运行所有性能采集器，并验证阈值证据和最终报告。
+    features: [perf-core, perf-collection, perf-reporting, fault-lab]
+    executor: perf-device-pytest
+    selector: tests/device/test_fault_lab_perf_e2e.py::test_fault_lab_covers_cpu_memory_io_multiprocess_and_reports
+    timeout_seconds: 1800
+    requirements: [adb, device, fault_apk]
+    arrange: 安装并重置 Fault Lab，启动主进程，并配置有意降低但有边界的阈值。
+    act: 在 PAT 采集期间触发 CPU、Java 堆、存储 I/O 和远程进程负载。
+    observe: 读取 report.json、结构定义、CSV 数据流、状态、阈值事件、转储证据、生命周期和 HTML。
+    assert: 三个采集器都生成样本和事件，出现多进程生命周期，结构校验成功，且证据文件存在。
+    cleanup: RESET 所有负载，释放内存和文件，停止远程任务并恢复应用。
+    expected_outputs:
+      - JUnit 记录一个通过的测试，并且没有跳过、失败或错误。
+      - PAT 的 report.json 结构合法，且其引用的 CPU、内存、I/O、生命周期、状态、HTML 和事件输出均存在。
+
+  - <<: *sat-device-common
+    id: SAT-E2E-001
+    title: Doctor 能力契约
+    description: 验证设备和 Fault Lab 提供稳定性测试框架所需的全部能力。
+    features: [stability-core, fault-lab]
+    selector: tests/device/test_stability_e2e.py::test_doctor_reports_fault_lab_capabilities
+    act: 针对已安装的 Fault Lab 软件包运行 SAT doctor。
+    assert: Doctor 输出预期的软件包、设备、SDK、采集器和故障能力，且不存在严重失败。
+
+  - <<: *sat-device-common
+    id: SAT-E2E-002
+    title: 干净的稳定性基线
+    description: 确认空闲且健康的 Fault Lab 运行能够产生可信的 stable 结论。
+    features: [stability-core, fault-lab]
+    selector: tests/device/test_stability_e2e.py::test_clean_baseline_is_stable
+    act: 监控干净的应用运行窗口，不注入任何故障。
+    assert: report.json 包含 stable 结论、健康的采集状态、充分的覆盖，并且没有意外事件。
+
+  - <<: *sat-device-common
+    id: SAT-E2E-003
+    title: Java 主线程崩溃检测
+    description: 检测主消息循环中未捕获的 RuntimeException 并正确归因。
+    features: [stability-detection, fault-lab]
+    selector: tests/device/test_stability_e2e.py::test_java_main_crash_detected
+    act: 使用唯一故障标记触发 JAVA_MAIN_CRASH。
+    assert: 持久化一个 Java 崩溃，其进程、异常、与标记关联的上下文和证据均匹配。
+
+  - <<: *sat-device-common
+    id: SAT-E2E-004
+    title: Java 后台线程崩溃检测
+    description: 检测后台线程中未捕获的异常，并避免错误识别其所属进程。
+    features: [stability-detection, fault-lab]
+    selector: tests/device/test_stability_e2e.py::test_java_background_crash_detected
+    act: 使用唯一故障标记触发 JAVA_BG_CRASH。
+    assert: report.json 只记录一次预期的 Java 崩溃及其堆栈证据。
+
+  - <<: *sat-device-common
+    id: SAT-E2E-005
+    title: 原生 SIGSEGV 检测
+    description: 检测 JNI 段错误证据和原生进程终止。
+    features: [stability-detection, fault-lab]
+    selector: tests/device/test_stability_e2e.py::test_native_sigsegv_detected
+    act: 触发 NATIVE_SIGSEGV。
+    assert: 持久化包含 SIGSEGV、进程身份、堆栈/墓碑回退事实和生命周期证据的原生崩溃。
+
+  - <<: *sat-device-common
+    id: SAT-E2E-006
+    title: 原生 SIGABRT 消息检测
+    description: 检测 JNI 中止，并在证据中保留稳定的中止消息。
+    features: [stability-detection, fault-lab]
+    selector: tests/device/test_stability_e2e.py::test_native_sigabrt_detected_with_abort_message
+    act: 触发 NATIVE_SIGABRT。
+    assert: 原生事件识别为 SIGABRT，并在权威证据中保留 sat-abort-42。
+
+  - <<: *sat-device-common
+    id: SAT-E2E-007
+    title: 输入分发 ANR
+    description: 检测主线程休眠导致的输入分发超时。
+    features: [stability-detection, fault-lab]
+    selector: tests/device/test_stability_e2e.py::test_input_dispatch_anr
+    timeout_seconds: 2400
+    act: 触发 ANR_INPUT_SLEEP，并等待平台观察到 ANR。
+    assert: report.json 包含一个具有输入分发原因的 ANR，并带有跟踪文件或明确的跟踪文件不可访问回退信息。
+
+  - <<: *sat-device-common
+    id: SAT-E2E-008
+    title: 主线程死锁 ANR
+    description: 将确定性的主消息循环死锁检测为 ANR。
+    features: [stability-detection, fault-lab]
+    selector: tests/device/test_stability_e2e.py::test_main_deadlock_anr
+    timeout_seconds: 2400
+    act: 触发 ANR_MAIN_DEADLOCK。
+    assert: ANR 正确归因到目标进程，并包含非空的原因和证据。
+
+  - <<: *sat-device-common
+    id: SAT-E2E-009
+    title: 预期的自行退出窗口
+    description: 区分明确标记的自行退出和异常终止。
+    features: [stability-detection, fault-lab]
+    selector: tests/device/test_stability_e2e.py::test_self_exit_expected_window
+    act: 打开预期退出窗口并触发 SELF_EXIT。
+    assert: 生命周期显示进程消失，同时结论逻辑将其排除在意外进程死亡之外。
+
+  - <<: *sat-device-common
+    id: SAT-E2E-010
+    title: 外部强制停止属于预期行为
+    description: 区分测试框架主动执行的强制停止清理和产品稳定性失败。
+    features: [stability-detection, fault-lab]
+    selector: tests/device/test_stability_e2e.py::test_external_force_stop_is_expected
+    act: 通过受控测试操作强制停止应用。
+    assert: 该退出按预期持久化，并且不会产生虚假的异常终止事件。
+
+  - <<: *sat-device-common
+    id: SAT-E2E-011
+    title: 跨越 logcat 缺口的 ExitInfo 恢复
+    description: 当 logcat 证据被有意设为不可用时，从 ApplicationExitInfo 恢复崩溃。
+    features: [stability-core, stability-detection, fault-lab]
+    selector: tests/device/test_stability_e2e.py::test_exit_info_recovers_crash_during_logcat_gap
+    act: 制造受控的 logcat 缺口并使目标崩溃。
+    assert: ExitInfo 使用正确身份恢复事件，并记录来源和回退健康状态事实。
+
+  - <<: *sat-device-common
+    id: SAT-E2E-012
+    title: 跨来源崩溃去重
+    description: 将 logcat、DropBox 和 ExitInfo 的观察结果融合为一个权威崩溃事件。
+    features: [stability-detection, stability-reporting-security, fault-lab]
+    selector: tests/device/test_stability_e2e.py::test_crash_counts_once_across_sources
+    act: 触发一个可以被多个采集器观察到的崩溃。
+    assert: report.json 只统计一个事件并保留去重和来源信息，而不是重复记录该事件。
+
+  - <<: *sat-device-common
+    id: SAT-E2E-013
+    title: 多进程故障隔离
+    description: 防止主进程和远程进程的观察结果在身份和证据上相互污染。
+    features: [stability-detection, fault-lab]
+    selector: tests/device/test_stability_e2e.py::test_multi_process_faults_do_not_cross_contaminate
+    act: 在主进程和远程进程中分别触发不同故障。
+    assert: 每个事件、生命周期事件和证据文件都与正确的进程保持关联。
+
+  - <<: *sat-device-common
+    id: SAT-E2E-014
+    title: 敏感导出内容脱敏
+    description: 确保电子邮件、令牌和位置探针内容不会泄漏到导出的稳定性证据中。
+    features: [stability-reporting-security, fault-lab]
+    selector: tests/device/test_stability_e2e.py::test_sensitive_log_canary_not_in_export_zip
+    act: 生成 SENSITIVE_LOG，然后创建导出包。
+    assert: 所有导出文件中都不存在原始敏感探针内容，同时脱敏后的证据仍然有效。
+
+  - <<: *sat-device-common
+    id: SAT-E2E-015
+    title: Fault Lab 重置恢复
+    description: 验证注入故障和负载后，RESET 能恢复可重复使用的干净测试状态。
+    features: [stability-core, fault-lab]
+    selector: tests/device/test_stability_e2e.py::test_fault_lab_reset_restores_clean_state
+    act: 在受控范围内污染多种资源，调用 RESET，然后重新启动。
+    assert: 进程、标志、负载、文件和健康状态都恢复到预期的干净状态。
+
+  - <<: *sat-device-common
+    id: SAT-E2E-016
+    title: Java 堆 OOM 分类
+    description: 将受控的 Java 堆耗尽分类为堆 OOM，而不是普通崩溃。
+    features: [stability-detection, fault-lab]
+    selector: tests/device/test_stability_e2e.py::test_java_oom_detected_as_heap_oom
+    act: 触发有边界的 JAVA_OOM 分配。
+    assert: report.json 记录带有堆 OOM 子类型的 OutOfMemoryError 及匹配证据。
+
+  - <<: *sat-device-common
+    id: SAT-E2E-017
+    title: 文件描述符泄漏风险
+    description: 检测应用文件描述符持续增加，并报告受控的资源风险。
+    features: [stability-extensions-resources, fault-lab]
+    selector: tests/device/test_stability_e2e.py::test_fd_leak_raises_risk
+    act: 在配置的安全上限内触发 FD_LEAK。
+    assert: 资源观察结果和报告风险反映文件描述符增长，并正确归因到目标进程。
+
+  - <<: *sat-device-common
+    id: SAT-E2E-018
+    title: 线程泄漏风险
+    description: 检测应用线程持续增加，并报告受控的资源风险。
+    features: [stability-extensions-resources, fault-lab]
+    selector: tests/device/test_stability_e2e.py::test_thread_leak_raises_risk
+    act: 在配置的安全上限内触发 THREAD_LEAK。
+    assert: 资源观察结果和报告风险反映线程增长，并且清理后恢复到基线。
+
+  - <<: *sat-device-common
+    id: SAT-E2E-019
+    title: 启动崩溃子类型
+    description: 检测 Application.onCreate 崩溃，并将其分类为启动失败。
+    features: [stability-detection, fault-lab]
+    selector: tests/device/test_stability_e2e.py::test_startup_crash_subtype
+    act: 设置 STARTUP_CRASH 并启动应用。
+    assert: Java 崩溃具有启动子类型、正确的启动生命周期和证据。
+
+  - <<: *sat-device-common
+    id: SAT-E2E-020
+    title: 主线程忙循环 ANR
+    description: 将 CPU 密集型主消息循环卡顿检测为 ANR。
+    features: [stability-detection, fault-lab]
+    selector: tests/device/test_stability_e2e.py::test_main_busy_anr
+    timeout_seconds: 2400
+    act: 触发 ANR_MAIN_BUSY。
+    assert: ANR 证据识别目标，并能区分忙循环场景。
+
+  - <<: *sat-device-common
+    id: SAT-E2E-021
+    title: 其他信号终止
+    description: 将没有 Java 或原生崩溃特征的 SIGKILL 分类为其他异常终止。
+    features: [stability-detection, fault-lab]
+    selector: tests/device/test_stability_e2e.py::test_other_signaled_termination_detected
+    act: 触发 OTHER_SIGNALED_EXIT。
+    assert: report.json 只记录一次异常退出，并且不会虚构崩溃证据。
+
+  - <<: *sat-device-common
+    id: SAT-E2E-022
+    title: 崩溃循环问题分组
+    description: 对重复出现的等价崩溃进行分组，同时保留每次发生记录和流水线身份。
+    features: [stability-detection, fault-lab]
+    selector: tests/device/test_stability_e2e.py::test_crash_loop_grouped
+    timeout_seconds: 2400
+    act: 触发有边界的重复 Java 崩溃循环。
+    assert: 每次发生记录均被持久化，并归入同一个问题指纹，且数量保持一致。
+
+  - <<: *sat-device-common
+    id: SAT-E2E-023
+    title: 双模拟器隔离
+    description: 在两台模拟器上并发观察，并确保设备之间不会相互污染。
+    features: [stability-extensions-resources, fault-lab]
+    selector: tests/device/test_stability_e2e.py::test_two_emulators_parallel_zero_crosstalk
+    timeout_seconds: 3600
+    act: 在两台可用模拟器上并行运行带有唯一标记的故障。
+    assert: 每份报告只包含自身的设备序列号、进程、标记、事件和证据。
+
+  - <<: *sat-device-common
+    id: SAT-E2E-024
+    title: 跨 API 核心故障
+    description: 在声明的次要 Android API 级别上验证核心崩溃和 ANR 行为。
+    features: [stability-extensions-resources, fault-lab]
+    selector: tests/device/test_stability_e2e.py::test_cross_api_core_faults_on_api33
+    timeout_seconds: 3600
+    act: 在 API 33 模拟器上执行有边界的核心故障集合。
+    assert: 报告契约和分类在不同 API 级别之间保持兼容。
+
+  - <<: *sat-device-common
+    id: SAT-E2E-025
+    title: 崩溃风暴流水线身份
+    description: 在有边界的崩溃风暴中保留已检测、已持久化、失败、超时和达到上限的事件身份。
+    features: [stability-detection, stability-reporting-security, fault-lab]
+    selector: tests/device/test_stability_e2e.py::test_crash_storm_pipeline_identity
+    timeout_seconds: 3000
+    act: 触发超过正常单事件节奏但有边界的崩溃风暴。
+    assert: 流水线数量能够核对一致，事件身份保持可追溯，并明确记录上限和背压。
+
+  - <<: *sat-device-common
+    id: SAT-E2E-026
+    title: 应用沙箱磁盘填充
+    description: 检测仅限于测试应用沙箱内的有边界存储耗尽。
+    features: [stability-extensions-resources, fault-lab]
+    selector: tests/device/test_stability_e2e.py::test_disk_fill_app_sandbox
+    act: 触发 DISK_FILL_APP 直到其安全上限。
+    assert: 正确归因存储失败证据和资源风险，同时不会耗尽整个模拟器的存储空间。
+
+  - <<: *sat-device-common
+    id: SAT-E2E-027
+    title: SQLite 损坏证据
+    description: 检测应用范围内的数据库损坏，并保留可观察的失败特征。
+    features: [stability-extensions-resources, fault-lab]
+    selector: tests/device/test_stability_e2e.py::test_sqlite_corruption_detected
+    act: 损坏一次性 Fault Lab 数据库文件头，然后访问该数据库。
+    assert: 报告证据包含 SQLite 损坏特征，并正确归因到相关进程。
+
+  - <<: *sat-device-common
+    id: SAT-E2E-028
+    title: 原生堆泄漏 RSS 风险
+    description: 检测有边界的 JNI 原生内存分配，并将其识别为 RSS 或原生资源增长风险。
+    features: [stability-extensions-resources, fault-lab]
+    selector: tests/device/test_stability_e2e.py::test_native_heap_leak_raises_rss_risk
+    act: 在安全分配上限内触发 NATIVE_HEAP_LEAK。
+    assert: 资源观察结果显示预期的 RSS 趋势，并且 RESET 会释放相关分配。
+
+  - <<: *sat-device-common
+    id: SAT-E2E-029
+    title: 客户系统重启恢复
+    description: 在受控的模拟器客户系统重启后恢复采集器、身份和覆盖状态。
+    features: [stability-core, stability-extensions-resources, fault-lab]
+    selector: tests/device/test_stability_e2e.py::test_guest_reboot_recovered
+    timeout_seconds: 3600
+    act: 通过声明的受控场景重启客户系统，并等待重新连接。
+    assert: SAT 恢复采集，如实记录缺口和恢复过程，并生成一致的最终报告。
